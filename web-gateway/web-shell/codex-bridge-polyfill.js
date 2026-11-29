@@ -2084,6 +2084,32 @@
     return service;
   }
 
+  /**
+   * 26.1120 起 renderer 经 appServices.workspaceFiles.readBinary 内联加载插件侧栏图标与本地图片预览；
+   * Web 端转发到受 allowlist 保护的 gateway `read-file-binary` IPC，并返回带 Symbol.dispose 的 RpcPromise 形态。
+   */
+  function createCodexWebWorkspaceFiles({ invoke, makeRpcLeasePromise }) {
+    return {
+      readBinary(request) {
+        const params =
+          request && typeof request === "object"
+            ? { ...request }
+            : typeof request === "string"
+              ? { path: request }
+              : {};
+        const hostId = typeof params.hostId === "string" && params.hostId ? params.hostId : "local";
+        if (hostId !== "local") {
+          return makeRpcLeasePromise({ contentsBase64: null });
+        }
+        const pending = Promise.resolve()
+          .then(() => invoke("read-file-binary", params))
+          .then((result) => (result && typeof result === "object" ? result : { contentsBase64: null }));
+        pending.catch(() => {});
+        return makeRpcLeasePromise(pending);
+      },
+    };
+  }
+
   w.__codexWebAppServices = {
     httpFetch: w.__codexWebHttpFetch,
     appServerManagers: makeAppServerManagersService(),
@@ -2238,6 +2264,7 @@
         })),
       cancel: () => Promise.resolve(),
     },
+    workspaceFiles: createCodexWebWorkspaceFiles({ invoke, makeRpcLeasePromise }),
     settings: {
       readAll: () => invoke("get-settings").catch(() => ({})),
       get: (key) => invoke("get-setting", { key }).catch(() => undefined),

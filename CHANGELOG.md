@@ -1,5 +1,49 @@
 # Changelog
 
+## 2026-11-29
+
+### 中文
+
+- 补齐 Web 端 `appServices.workspaceFiles.readBinary` 桥接与 Gateway 只读资产白名单契约，消除插件详情页内联图标预加载时的 `Failed to inline local image` 告警：
+  1. **根因**：
+     - 上游 `26.1120` 渲染器在打开插件详情页及内联预览本地图片时，经 `CBsD` / `fGzQ` 调用 `appServices.workspaceFiles.readBinary(params)`（并通过 `q77y.P` 期待带 `[Symbol.dispose]` 的 RpcPromise 与 `{ contentsBase64, mimeType, tooLarge? }` 对象返回结构）。
+     - Web 端 `codex-bridge-polyfill.js` 此前未在 `window.__codexWebAppServices` 上暴露 `workspaceFiles`，导致读取 `workspaceFiles.readBinary` 抛出 `TypeError` 并记录 `Failed to inline local image` 告警；同时 Gateway 侧 `CODEX_ASSET_ROOTS` 缺少 `~/.codex/plugins` 与 `~/.codex/generated_images`，且 `localFiles.ts` 的 `readFileBinary` 在拒绝路径时返回裸 `null`、未规范化 Windows `/C:/...` / `file:///C:/...` / `app://fs/@fs/` 路径、也未返回 `mimeType` 或执行 `maxBytes` / `resourceRoot` / `followSymlinks: false` 校验。
+  2. **改动落点**：
+     - `web-gateway/gateway/src/ipc/codex/GatewayCodexIpcPort.ts`：在 `CODEX_ASSET_ROOTS` 中补齐 `path.join(CODEX_HOME, "generated_images")` 与 `path.join(CODEX_HOME, "plugins")`（仍严格拦截 `auth.json`、`config.toml` 等根级敏感文件）。
+     - `web-gateway/gateway/src/ipc/codex/localFiles.ts`：规范化 `file://`、`app://fs/@fs/` 与 `/C:/...` 路径；升级 `readFileBinary` 对齐 `26.1120` `workspaceFiles.readBinary` 契约，返回 `{ path, contentsBase64, mimeType }`，对超限返回 `{ contentsBase64: null, tooLarge: true }`，对远程 URL、目录、未授权或不存在路径统一返回 `{ contentsBase64: null }`（不再返回裸 `null`），并强制执行 `isWithinAllowedRoots`、`resourceRoot` 包含校验与 `followSymlinks: false` 符号链接拒绝。
+     - `web-gateway/web-shell/codex-bridge-polyfill.js`：新增 `createCodexWebWorkspaceFiles` 并挂载到 `window.__codexWebAppServices.workspaceFiles`，将 `local` host 的 `readBinary` 转发至 Gateway `read-file-binary` IPC 并包装为带 `[Symbol.dispose]` 的 RpcPromise，非 `local` host 直接返回 `{ contentsBase64: null }`。
+     - `web-gateway/gateway/test/webCompat261120.test.cjs`：新增 `localFiles` `read-file-binary`（含多种 Windows 路径形态、插件与生成图白名单、`maxBytes`、`resourceRoot`、`followSymlinks: false` 及 `auth.json`/`config.toml` 拦截）与 `codex-bridge-polyfill.js` `workspaceFiles.readBinary` 回归测试。
+  3. **验证结果**：
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过；
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：303 项全部通过；
+     - 无头 Edge CDP 实测：访问 Plugins 列表（11/11 图片加载）并进入 Browser 插件详情页（13/13 图片加载），渲染器自动触发 `browser.png` 与 `composer-icon.png` 的 `read-file-binary` IPC 调用且成功返回 `image/png` base64，`auth.json` 仍返回 `{ contentsBase64: null }`，`readBinary` / `Failed to inline local image` 告警、控制台错误、未捕获异常与 HTTP ≥ 400 错误均为 0；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1120.6357.0` 离线包、Web 压缩包与安装器构建通过，零补丁漂移；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1120.6357.0\build-metadata.json -RequireInstallerAsset`：ASAR 校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）与离线功能探针（`22/51` 设置分区可见）全量通过；
+     - 安装包路径：`dist/offline/codex-offline-26.1120.6357.0/codex-offline-26.1120.6357.0-setup.exe`（SHA256：`8F2E27068BF6C0FB1C5633169B5E4BC512D03C4A2268D4D423670C6BB1DBAD4A`）。
+  4. **未覆盖风险**：
+     - `workspaceFiles` 本次按最小改动原则仅接入 `readBinary`，其他按需可选方法（如 `browseDirectory`、`saveCopy`、`createTemporaryFile`）仍保持未暴露并由上游调用点安全降级；`followSymlinks: false` 的真实符号链接用例在无管理员权限的 Windows 测试环境未通过 `fs.symlinkSync` 实测，仅覆盖普通文件与 `resourceRoot` 越界校验。
+
+### English
+
+- Added the Web `appServices.workspaceFiles.readBinary` bridge and aligned Gateway read-only asset allowlist contracts, eliminating the `Failed to inline local image` warning on plugin detail pages:
+  1. **Root cause**:
+     - Upstream `26.1120` renderer code (`CBsD` / `fGzQ`) calls `appServices.workspaceFiles.readBinary(params)` (wrapped via `q77y.P`, expecting a `[Symbol.dispose]`-capable RpcPromise resolving to `{ contentsBase64, mimeType, tooLarge? }`) when opening plugin detail views and inlining local images.
+     - `codex-bridge-polyfill.js` previously omitted `workspaceFiles` on `window.__codexWebAppServices`, throwing a `TypeError` caught as a `Failed to inline local image` warning; meanwhile `GatewayCodexIpcPort.ts` lacked `~/.codex/plugins` and `~/.codex/generated_images` in `CODEX_ASSET_ROOTS`, and `localFiles.ts` `readFileBinary` returned raw `null` for blocked paths, did not normalize Windows `/C:/...` / `file:///C:/...` / `app://fs/@fs/` paths, and did not return `mimeType` or enforce `maxBytes`, `resourceRoot`, or `followSymlinks: false`.
+  2. **Changes applied**:
+     - `web-gateway/gateway/src/ipc/codex/GatewayCodexIpcPort.ts`: added `path.join(CODEX_HOME, "generated_images")` and `path.join(CODEX_HOME, "plugins")` to `CODEX_ASSET_ROOTS` while keeping `auth.json` and `config.toml` blocked.
+     - `web-gateway/gateway/src/ipc/codex/localFiles.ts`: normalized `file://`, `app://fs/@fs/`, and `/C:/...` paths; aligned `readFileBinary` with the `26.1120` `workspaceFiles.readBinary` contract (`{ path, contentsBase64, mimeType }`, `{ contentsBase64: null, tooLarge: true }` on `maxBytes` overflow, `{ contentsBase64: null }` on remote URLs / directories / disallowed or missing paths), enforcing `isWithinAllowedRoots`, `resourceRoot` containment, and `followSymlinks: false` symlink rejection.
+     - `web-gateway/web-shell/codex-bridge-polyfill.js`: added `createCodexWebWorkspaceFiles` and exposed it as `window.__codexWebAppServices.workspaceFiles`, forwarding local `readBinary` calls to Gateway's `read-file-binary` IPC as a disposable RpcPromise and returning `{ contentsBase64: null }` for non-local hosts.
+     - `web-gateway/gateway/test/webCompat261120.test.cjs`: added unit/integration regression tests for `localFiles` `read-file-binary` and `codex-bridge-polyfill.js` `workspaceFiles.readBinary`.
+  3. **Verification**:
+     - `npm --prefix .\web-gateway run build:gateway`: succeeded;
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`: all 303 tests passed;
+     - Headless Edge CDP: verified Plugins list (11/11 images loaded) and Browser plugin detail page (13/13 images loaded) trigger real renderer `read-file-binary` calls for `browser.png` and `composer-icon.png` (`image/png`), keep `auth.json` blocked (`{ contentsBase64: null }`), and produce 0 `readBinary` / `Failed to inline local image` warnings, 0 console errors, 0 uncaught exceptions, and 0 HTTP >= 400 errors;
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`: built `codex-offline-26.1120.6357.0` with zero patch drift;
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1120.6357.0\build-metadata.json -RequireInstallerAsset`: ASAR checks, 90s direct-launch smoke (`direct-exe-survived-offline-launch`), and offline feature probe (`22/51` visible) all passed;
+     - Installer: `dist/offline/codex-offline-26.1120.6357.0/codex-offline-26.1120.6357.0-setup.exe` (SHA256: `8F2E27068BF6C0FB1C5633169B5E4BC512D03C4A2268D4D423670C6BB1DBAD4A`).
+  4. **Remaining risks**:
+     - Only `workspaceFiles.readBinary` was wired for minimal scope; optional write/temp-file helpers (`browseDirectory`, `saveCopy`, `createTemporaryFile`, etc.) remain unset and safely guarded by upstream callers; real OS symlink creation under `followSymlinks: false` was not exercised in unprivileged Windows unit tests (regular-file and `resourceRoot` containment paths are covered).
+
 ## 2026-11-28
 
 ### 中文

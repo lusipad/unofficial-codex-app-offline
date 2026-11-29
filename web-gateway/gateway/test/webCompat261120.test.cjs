@@ -349,3 +349,168 @@ test("26.1120 appServerHostRunner SettingsTarget.open returns spreadable plain o
   assert.deepEqual(await new PreparationTarget().captureGit("thread-1", { cwd: "/repo" }), { result: null });
   assert.equal(await new ThreadsServiceTarget().open().readWorktreePreference("/repo"), null);
 });
+
+test("26.1120 localFiles read-file-binary serves allowlisted plugin/generated assets, enforces limits, and blocks auth/config", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const portModulePath = require.resolve("../dist/ipc/codex/GatewayCodexIpcPort.js");
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "codex-readbinary-test-"));
+  const fakeHome = path.join(tmpRoot, "home");
+  const fakeCodexHome = path.join(fakeHome, ".codex");
+  const prevCodexHome = process.env.CODEX_HOME;
+  const prevUserProfile = process.env.USERPROFILE;
+  const prevHome = process.env.HOME;
+
+  try {
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const svgBytes = Buffer.from("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "utf8");
+    const bundledIcon = path.join(fakeCodexHome, ".tmp", "bundled-marketplaces", "openai-bundled", "plugins", "browser", "assets", "composer-icon.png");
+    const installedPluginIcon = path.join(fakeCodexHome, "plugins", "cache", "demo", "assets", "icon.svg");
+    const generatedImg = path.join(fakeCodexHome, "generated_images", "sample.png");
+    const authFile = path.join(fakeCodexHome, "auth.json");
+    const configFile = path.join(fakeCodexHome, "config.toml");
+
+    for (const [filePath, buf] of [
+      [bundledIcon, pngBytes],
+      [installedPluginIcon, svgBytes],
+      [generatedImg, pngBytes],
+      [authFile, Buffer.from('{"secret":"nope"}')],
+      [configFile, Buffer.from("model = 'x'\n")],
+    ]) {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, buf);
+    }
+
+    process.env.CODEX_HOME = fakeCodexHome;
+    process.env.USERPROFILE = fakeHome;
+    process.env.HOME = fakeHome;
+    delete require.cache[portModulePath];
+    const { makeHandlers } = require(portModulePath);
+    const handlers = makeHandlers({
+      appServer: { isConnected: () => false, request: async () => ({}) },
+      broadcast: () => {},
+      logger: { warn: () => {}, info: () => {} },
+      isClientConnected: () => false,
+    });
+
+    // Bundled plugin composer icon (plain path, slash-prefixed Windows path, file://, app://fs/@fs/)
+    const bundledPosix = bundledIcon.replace(/\\/g, "/");
+    const fileUrl = `file:///${bundledPosix.split("/").map((p, i) => (i === 0 ? p : encodeURIComponent(p))).join("/")}`;
+    const appFsUrl = `app://fs/@fs/${bundledPosix.split("/").map((p) => encodeURIComponent(p)).join("/")}`;
+    const slashWinPath = /^[A-Za-z]:\//.test(bundledPosix) ? `/${bundledPosix}` : bundledPosix;
+    for (const variant of [bundledIcon, bundledPosix, slashWinPath, fileUrl, appFsUrl]) {
+      const res = await handlers.handle("read-file-binary", { hostId: "local", path: variant });
+      assert.equal(res.contentsBase64, pngBytes.toString("base64"), `failed for variant ${variant}`);
+      assert.equal(res.mimeType, "image/png");
+    }
+
+    // Installed plugin asset (~/.codex/plugins) and generated_images (~/.codex/generated_images)
+    const installedRes = await handlers.handle("read-file-binary", { hostId: "local", path: installedPluginIcon });
+    assert.equal(installedRes.contentsBase64, svgBytes.toString("base64"));
+    assert.equal(installedRes.mimeType, "image/svg+xml");
+
+    const generatedRes = await handlers.handle("read-file-binary", { hostId: "local", path: generatedImg });
+    assert.equal(generatedRes.contentsBase64, pngBytes.toString("base64"));
+    assert.equal(generatedRes.mimeType, "image/png");
+
+    // maxBytes enforcement
+    const tooLargeRes = await handlers.handle("read-file-binary", { hostId: "local", path: bundledIcon, maxBytes: 4 });
+    assert.deepEqual(tooLargeRes, { contentsBase64: null, tooLarge: true });
+
+    // resourceRoot enforcement
+    const outsideRootRes = await handlers.handle("read-file-binary", {
+      hostId: "local",
+      path: bundledIcon,
+      resourceRoot: path.dirname(installedPluginIcon),
+    });
+    assert.deepEqual(outsideRootRes, { contentsBase64: null });
+
+    // Regular file with followSymlinks: false still succeeds inside resourceRoot
+    const noFollowRegular = await handlers.handle("read-file-binary", {
+      hostId: "local",
+      path: bundledIcon,
+      resourceRoot: path.dirname(bundledIcon),
+      followSymlinks: false,
+    });
+    assert.equal(noFollowRegular.contentsBase64, pngBytes.toString("base64"));
+
+    // Remote URLs, directories, missing files, and sensitive files return { contentsBase64: null }
+    for (const blockedPath of [
+      "https://example.com/icon.png",
+      path.dirname(bundledIcon),
+      path.join(path.dirname(bundledIcon), "missing.png"),
+      authFile,
+      configFile,
+    ]) {
+      const res = await handlers.handle("read-file-binary", { hostId: "local", path: blockedPath });
+      assert.deepEqual(res, { contentsBase64: null }, `must not expose ${blockedPath}`);
+    }
+  } finally {
+    delete require.cache[portModulePath];
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodexHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("26.1120 codex-bridge-polyfill workspaceFiles.readBinary wraps gateway read-file-binary as disposable RpcPromise", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const polyfillSource = fs.readFileSync(
+    path.join(__dirname, "..", "..", "web-shell", "codex-bridge-polyfill.js"),
+    "utf8"
+  );
+
+  assert.ok(
+    polyfillSource.includes("workspaceFiles: createCodexWebWorkspaceFiles({ invoke, makeRpcLeasePromise })"),
+    "polyfill must expose workspaceFiles on __codexWebAppServices"
+  );
+
+  const start = polyfillSource.indexOf("function createCodexWebWorkspaceFiles(");
+  const end = polyfillSource.indexOf("\n  }\n", start);
+  assert.notEqual(start, -1, "createCodexWebWorkspaceFiles must exist in polyfill");
+  const createCodexWebWorkspaceFiles = Function(
+    `"use strict";\n${polyfillSource.slice(start, end + 4)}\nreturn createCodexWebWorkspaceFiles;`
+  )();
+
+  const leaseStart = polyfillSource.indexOf("function makeRpcLease(");
+  const leaseEnd = polyfillSource.indexOf("\n  function makeRpcSubscriptionPromise(", leaseStart);
+  const makeRpcLeasePromise = Function(
+    `"use strict";\n${polyfillSource.slice(leaseStart, leaseEnd)}\nreturn makeRpcLeasePromise;`
+  )();
+
+  const calls = [];
+  const workspaceFiles = createCodexWebWorkspaceFiles({
+    invoke: async (channel, params) => {
+      calls.push({ channel, params });
+      if (params.path === "/null-case.png") return null;
+      return { contentsBase64: "AQID", mimeType: "image/png" };
+    },
+    makeRpcLeasePromise,
+  });
+
+  // Local readBinary returns disposable RpcPromise compatible with q77y.P(promise, signal)
+  const pending = workspaceFiles.readBinary({ hostId: "local", path: "C:/plugins/browser/assets/composer-icon.png" });
+  assert.equal(typeof pending[Symbol.dispose], "function");
+  assert.equal(typeof pending.onRpcBroken, "function");
+  const result = await pending;
+  assert.deepEqual(result, { contentsBase64: "AQID", mimeType: "image/png" });
+  pending[Symbol.dispose]();
+  assert.deepEqual(calls, [
+    { channel: "read-file-binary", params: { hostId: "local", path: "C:/plugins/browser/assets/composer-icon.png" } },
+  ]);
+
+  // Null gateway result normalizes to { contentsBase64: null }
+  const nullResult = await workspaceFiles.readBinary({ path: "/null-case.png" });
+  assert.deepEqual(nullResult, { contentsBase64: null });
+
+  // Non-local host short-circuits without invoking local IPC
+  const remoteResult = await workspaceFiles.readBinary({ hostId: "remote-ssh", path: "/x.png" });
+  assert.deepEqual(remoteResult, { contentsBase64: null });
+  assert.equal(calls.length, 2);
+});

@@ -15,6 +15,38 @@ function createLocalFileIpcHandlers(deps) {
   const realpathSafe = deps.realpathSafe;
   const isWithinAllowedRoots = deps.isWithinAllowedRoots;
 
+  /** 规范化 file://、app://fs/@fs/ 及 /C:/... 等路径为本机路径字符串。 */
+  function normalizeUriOrLocalPath(candidate) {
+    let raw = candidate.trim();
+    if (raw.startsWith("app://fs/@fs/")) {
+      try {
+        raw = decodeURIComponent(raw.slice("app://fs/@fs/".length));
+      } catch {
+        return null;
+      }
+      if (/^\/?[A-Za-z]:[\\/]/.test(raw)) {
+        raw = raw.replace(/^\/+/, "");
+      } else if (!raw.startsWith("/")) {
+        raw = `/${raw}`;
+      }
+      return raw;
+    }
+    if (raw.startsWith("file://")) {
+      try {
+        raw = decodeURIComponent(raw.slice("file://".length));
+      } catch {
+        return null;
+      }
+      if (/^localhost\//i.test(raw)) {
+        raw = raw.slice("localhost".length);
+      }
+    }
+    if (/^\/+[A-Za-z]:[\\/]/.test(raw)) {
+      raw = raw.replace(/^\/+/, "");
+    }
+    return raw;
+  }
+
   /** 从 open/read-file 等 payload 中提取路径字段。 */
   function resolvePayloadPath(payload) {
     if (!payload || typeof payload !== "object") return null;
@@ -27,20 +59,26 @@ function createLocalFileIpcHandlers(deps) {
       params.uri ||
       null;
     if (typeof candidate !== "string" || !candidate.trim()) return null;
-    return candidate.startsWith("file://") ? decodeURIComponent(candidate.slice("file://".length)) : candidate;
+    return normalizeUriOrLocalPath(candidate);
   }
 
-  /** 把 payload 中的相对/绝对/file:// 路径解析成真实本机路径。 */
-  function resolvePayloadFilePath(payload) {
+  /** 把 payload 中的相对/绝对/file:// 路径解析成绝对路径（不跟随最终符号链接）。 */
+  function resolvePayloadAbsolutePath(payload) {
     if (!payload || typeof payload !== "object") return null;
     const params = payload.params && typeof payload.params === "object" ? payload.params : payload;
     const rawPath = resolvePayloadPath(params);
     if (!rawPath) return null;
     const cwd = typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : null;
     const expandedPath = rawPath.startsWith("~") ? path.join(os.homedir(), rawPath.slice(1)) : rawPath;
-    const absolutePath = path.isAbsolute(expandedPath)
-      ? expandedPath
+    return path.isAbsolute(expandedPath)
+      ? path.normalize(expandedPath)
       : path.resolve(cwd || parseWorkspaceRoots()[0] || PROJECT_ROOT, expandedPath);
+  }
+
+  /** 把 payload 中的相对/绝对/file:// 路径解析成真实本机路径。 */
+  function resolvePayloadFilePath(payload) {
+    const absolutePath = resolvePayloadAbsolutePath(payload);
+    if (!absolutePath) return null;
     return realpathSafe(absolutePath) || (fs.existsSync(absolutePath) ? path.resolve(absolutePath) : null);
   }
 
@@ -86,6 +124,51 @@ function createLocalFileIpcHandlers(deps) {
     return [".avif", ".bmp", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"].includes(ext);
   }
 
+  /** 根据扩展名推断二进制读取结果的 MIME 类型。 */
+  function binaryMimeTypeForPath(filePath) {
+    switch (path.extname(String(filePath || "")).toLowerCase()) {
+      case ".svg":
+        return "image/svg+xml";
+      case ".png":
+        return "image/png";
+      case ".jpg":
+      case ".jpeg":
+        return "image/jpeg";
+      case ".webp":
+        return "image/webp";
+      case ".gif":
+        return "image/gif";
+      case ".avif":
+        return "image/avif";
+      case ".ico":
+        return "image/x-icon";
+      case ".bmp":
+        return "image/bmp";
+      case ".pdf":
+        return "application/pdf";
+      case ".html":
+      case ".htm":
+        return "text/html";
+      case ".css":
+        return "text/css";
+      case ".js":
+      case ".mjs":
+        return "application/javascript";
+      case ".json":
+        return "application/json";
+      default:
+        return "application/octet-stream";
+    }
+  }
+
+  /** 判断真实路径是否位于指定根目录之内。 */
+  function isWithinDirectory(candidateReal, rootPath) {
+    const rootReal = realpathSafe(rootPath);
+    if (!candidateReal || !rootReal) return false;
+    const relative = path.relative(rootReal, candidateReal);
+    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  }
+
   /** read-file-metadata IPC 的本地实现。 */
   function readFileMetadata(payload) {
     const filePath = resolvePayloadFilePath(payload);
@@ -114,17 +197,61 @@ function createLocalFileIpcHandlers(deps) {
     }
   }
 
-  /** read-file-binary IPC 的本地实现，只允许 allowlist 内文件。 */
+  /** read-file-binary IPC 的本地实现，对齐 26.1120 workspaceFiles.readBinary 契约并严格限制在 allowlist 内。 */
   function readFileBinary(payload) {
-    const filePath = resolvePayloadFilePath(payload);
-    if (!filePath || !isWithinAllowedRoots(filePath)) return null;
+    const params =
+      payload && typeof payload === "object" && payload.params && typeof payload.params === "object"
+        ? payload.params
+        : payload && typeof payload === "object"
+          ? payload
+          : {};
+    const rawCandidate =
+      params.path || params.filePath || params.fsPath || params.absolutePath || params.uri || "";
+    if (typeof rawCandidate === "string" && /^\s*https?:\/\//i.test(rawCandidate)) {
+      return { contentsBase64: null };
+    }
+    const absolutePath = resolvePayloadAbsolutePath(params);
+    if (!absolutePath) return { contentsBase64: null };
+
+    const filePath = realpathSafe(absolutePath) || (fs.existsSync(absolutePath) ? path.resolve(absolutePath) : null);
+    if (!filePath || !isWithinAllowedRoots(filePath)) {
+      return { contentsBase64: null };
+    }
+    if (typeof params.resourceRoot === "string" && params.resourceRoot.trim()) {
+      const resourceRootPath = resolvePayloadAbsolutePath({ path: params.resourceRoot });
+      if (!resourceRootPath || !isWithinDirectory(filePath, resourceRootPath)) {
+        return { contentsBase64: null };
+      }
+    }
+    if (params.followSymlinks === false) {
+      let lstat = null;
+      try {
+        lstat = fs.lstatSync(absolutePath);
+      } catch {
+        return { contentsBase64: null };
+      }
+      if (lstat.isSymbolicLink()) {
+        throw new Error("No-follow workspace file reads are unavailable on this host");
+      }
+    }
     try {
+      const stats = fs.statSync(filePath);
+      if (!stats.isFile()) return { contentsBase64: null };
+      const maxBytes = params.maxBytes == null ? null : Number(params.maxBytes);
+      if (maxBytes !== null && Number.isFinite(maxBytes) && maxBytes >= 0 && stats.size > maxBytes) {
+        return { contentsBase64: null, tooLarge: true };
+      }
+      const data = fs.readFileSync(filePath);
+      if (maxBytes !== null && Number.isFinite(maxBytes) && maxBytes >= 0 && data.byteLength > maxBytes) {
+        return { contentsBase64: null, tooLarge: true };
+      }
       return {
         path: filePath,
-        contentsBase64: fs.readFileSync(filePath).toString("base64"),
+        contentsBase64: data.toString("base64"),
+        mimeType: binaryMimeTypeForPath(filePath),
       };
     } catch {
-      return null;
+      return { contentsBase64: null };
     }
   }
 

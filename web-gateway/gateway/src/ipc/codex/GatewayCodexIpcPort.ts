@@ -56,6 +56,8 @@ const CONFIGURATION_RAW_DESKTOP_KEYS = new Set([
 ]);
 const CODEX_ASSET_ROOTS = [
   CODEX_WEB_PICKED_FILES_DIR,
+  path.join(CODEX_HOME, "generated_images"),
+  path.join(CODEX_HOME, "plugins"),
   path.join(CODEX_HOME, ".tmp", "plugins"),
   path.join(CODEX_HOME, ".tmp", "bundled-marketplaces"),
   path.join(os.homedir(), ".cache", "codex-runtimes"),
