@@ -1413,6 +1413,60 @@ test("26.1103 archived thread generator accepts anonymous generator expression",
   assert.match(result.content, /\/\*codex-offline:archived-threads-partial-list\*\/\/\*codex-offline:archived-threads-cache-fallback\*\/$/);
 });
 
+test("26.1123 archived thread generator preserves async formattedTitle IIFE and replays formatted cache offline", async (t) => {
+  const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
+  const fixture261123 =
+    'async function*Sn(e,t,r){let s=(0,w.V)(e,t),i=new Set,a=null;do{r.throwIfAborted();' +
+    'let e=await s.sendRequest("thread/list",{archived:!0,cursor:a,limit:100,modelProviders:null,' +
+    'sortKey:"updated_at",sourceKinds:j.muO,useStateDbOnly:!0},{priority:"background",source:"thread_list"});' +
+    'if(r.throwIfAborted(),yield async function(e,t){let r=await (0,e_.k)(e.map(eF),t);' +
+    'return e.map((e,t)=>({...e,formattedTitle:r[t]}))}(e.data,r),null!=(a=e.nextCursor)&&i.has(a))' +
+    'throw Error("App Server repeated an archived thread list cursor");null!=a&&i.add(a)}while(null!=a)}';
+  const result = patchArchivedThreadsPartialList(fixture261123);
+  assert.equal(result.patched, true);
+  assert.match(result.content, /\/\*codex-offline:archived-threads-partial-list\*\/\/\*codex-offline:archived-threads-cache-fallback\*\/$/);
+  t.after(() => { delete globalThis.__codexOfflineArchivedThreadsCache; });
+  delete globalThis.__codexOfflineArchivedThreadsCache;
+
+  const runGenerator = async (pages, signal = new AbortController().signal) => {
+    let request = 0;
+    const w = {
+      V: () => ({
+        sendRequest: async () => {
+          const next = pages[request++];
+          if (next instanceof Error) throw next;
+          return next;
+        },
+      }),
+    };
+    const e_ = { k: async (titles) => titles.map((title) => `FMT:${title}`) };
+    const eF = (item) => item.title;
+    const j = { muO: [] };
+    const Sn = Function("w", "j", "e_", "eF", `"use strict";${result.content};return Sn;`)(w, j, e_, eF);
+    const yielded = [];
+    for await (const chunk of Sn(null, "local", signal)) yielded.push(chunk);
+    return yielded;
+  };
+
+  assert.deepEqual(
+    await runGenerator([
+      { data: [{ id: "a", title: "Alpha" }], nextCursor: "c1" },
+      { data: [{ id: "b", title: "Beta" }], nextCursor: null },
+    ]),
+    [
+      [{ id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" }],
+      [{ id: "b", title: "Beta", formattedTitle: "FMT:Beta" }],
+    ],
+  );
+  assert.deepEqual(
+    await runGenerator([new Error("app-server down")]),
+    [[
+      { id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" },
+      { id: "b", title: "Beta", formattedTitle: "FMT:Beta" },
+    ]],
+  );
+});
+
 test("26.1007 archived thread generator patch fails closed on the 26.1002 queryFn shape", () => {
   const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
   const retired =

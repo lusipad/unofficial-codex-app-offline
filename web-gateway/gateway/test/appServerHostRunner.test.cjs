@@ -7,6 +7,7 @@ const test = require("node:test");
 const { AsarArchiveReader } = require("../dist/official/AsarArchiveReader.js");
 const { OfficialBundleFileSystem } = require("../dist/official/OfficialBundleFileSystem.js");
 const { AsarWebviewExtractor } = require("../dist/official/AsarWebviewExtractor.js");
+const { OfficialBundleRefreshPolicy } = require("../dist/official/OfficialBundleCache.js");
 const { AppServerHostService } = require("../dist/official/AppServerHostService.js");
 const {
   RpcTarget,
@@ -99,4 +100,72 @@ test("26.1120 app-server-host.js boots under Node AppServerHostService and answe
       fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     } catch {}
   }
+});
+
+test("26.1123 AsarWebviewExtractor reads webview/ from sibling webview.asar and OfficialBundleRefreshPolicy tracks its identity", (t) => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "codex-split-webview-test-"));
+  t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+
+  const resourcesDir = path.join(tmpRoot, "resources");
+  fs.mkdirSync(resourcesDir, { recursive: true });
+  const appAsarPath = path.join(resourcesDir, "app.asar");
+  const webviewAsarPath = path.join(resourcesDir, "webview.asar");
+  fs.writeFileSync(appAsarPath, "stub-app");
+  fs.writeFileSync(webviewAsarPath, "stub-webview");
+
+  const fakeArchive = {
+    listPackage(archivePath) {
+      if (archivePath === appAsarPath) return ["package.json", ".vite/build/app-server-host.js"];
+      if (archivePath === webviewAsarPath) return ["webview/index.html", "webview/assets/entry.js"];
+      return [];
+    },
+    statFile() {
+      return { size: 10 };
+    },
+    extractFile(archivePath, entry) {
+      if (archivePath === webviewAsarPath && entry === "webview/index.html") {
+        return Buffer.from("<!doctype html><script src=\"/assets/entry.js\"></script>");
+      }
+      if (archivePath === webviewAsarPath && entry === "webview/assets/entry.js") {
+        return Buffer.from("console.log('ok');");
+      }
+      throw new Error(`Unexpected extractFile(${archivePath}, ${entry})`);
+    },
+  };
+
+  const webviewDestDir = path.join(tmpRoot, "out-webview");
+  const extractor = new AsarWebviewExtractor({
+    archive: fakeArchive,
+    fileSystem: new OfficialBundleFileSystem(),
+  });
+  const result = extractor.extract(appAsarPath, webviewDestDir);
+  assert.equal(result.fileCount, 2);
+  assert.ok(fs.existsSync(path.join(webviewDestDir, "index.html")));
+  assert.ok(fs.existsSync(path.join(webviewDestDir, "assets", "entry.js")));
+
+  const policy = new OfficialBundleRefreshPolicy();
+  const baseManifest = {
+    schemaVersion: 3,
+    sourceAsarSize: 100,
+    sourceAsarMtimeMs: 1000,
+    sourceWebviewAsarSize: 200,
+    sourceWebviewAsarMtimeMs: 2000,
+  };
+  const baseSource = {
+    sourceAsarSize: 100,
+    sourceAsarMtimeMs: 1000,
+    sourceWebviewAsarSize: 200,
+    sourceWebviewAsarMtimeMs: 2000,
+    hasAppServerHost: true,
+  };
+  assert.equal(policy.reason({ manifest: baseManifest, sourceInfo: baseSource, webviewReady: true, hostReady: true }), "");
+  assert.match(
+    policy.reason({
+      manifest: baseManifest,
+      sourceInfo: { ...baseSource, sourceWebviewAsarSize: 201 },
+      webviewReady: true,
+      hostReady: true,
+    }),
+    /webview\.asar 文件大小变化/,
+  );
 });

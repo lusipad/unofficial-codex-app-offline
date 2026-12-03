@@ -112,14 +112,21 @@ function* iterBundleJs() {
   if (!asarPath && args['app-dir']) asarPath = path.join(path.resolve(args['app-dir']), 'resources', 'app.asar');
   if (!asarPath) return;
   if (!fs.existsSync(asarPath)) throw new Error(`asar not found: ${asarPath}`);
-  const entries = asar.listPackage(asarPath).filter(p => p.replace(/\\/g, '/').endsWith('.js'));
-  for (const entry of entries) {
-    yield {
-      read: () => {
-        try { return asar.extractFile(asarPath, entry).toString('utf8'); }
-        catch { return asar.extractFile(asarPath, entry.replace(/^[\\/]/, '')).toString('utf8'); }
-      },
-    };
+  const archives = [asarPath];
+  const siblingWebviewAsar = path.join(path.dirname(asarPath), 'webview.asar');
+  if (path.basename(asarPath).toLowerCase() !== 'webview.asar' && fs.existsSync(siblingWebviewAsar)) {
+    archives.push(siblingWebviewAsar);
+  }
+  for (const archivePath of archives) {
+    const entries = asar.listPackage(archivePath).filter(p => p.replace(/\\/g, '/').endsWith('.js'));
+    for (const entry of entries) {
+      yield {
+        read: () => {
+          try { return asar.extractFile(archivePath, entry).toString('utf8'); }
+          catch { return asar.extractFile(archivePath, entry.replace(/^[\\/]/, '')).toString('utf8'); }
+        },
+      };
+    }
   }
 }
 

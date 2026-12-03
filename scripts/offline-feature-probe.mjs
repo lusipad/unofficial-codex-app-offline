@@ -236,12 +236,16 @@ export function renderReleaseSnippet(diff, docsUrl) {
 
 function readAsarJs(asarPath) {
   const asar = require('@electron/asar');
-  return asar.listPackage(asarPath)
+  const siblingWebviewAsar = path.join(path.dirname(asarPath), 'webview.asar');
+  const readWebviewEntries = (archivePath) => asar.listPackage(archivePath)
     .filter((entry) => /^[\\/]?webview[\\/]assets[\\/].*\.js$/.test(entry))
     .map((entry) => ({
       name: path.basename(entry),
-      content: asar.extractFile(asarPath, entry.replace(/^[\\/]/, '')).toString('utf8'),
+      content: asar.extractFile(archivePath, entry.replace(/^[\\/]/, '')).toString('utf8'),
     }));
+  const entries = readWebviewEntries(asarPath);
+  if (entries.length > 0 || !fs.existsSync(siblingWebviewAsar)) return entries;
+  return readWebviewEntries(siblingWebviewAsar);
 }
 
 function freePort() {

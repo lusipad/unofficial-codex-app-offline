@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-03
+
+### 中文
+
+- 修复 `26.1123.12889.0` 官方包离线构建失败问题（CI Run `46946468341`）：
+  1. **根因**：
+     - 上游在 `26.1123.12889.0` 将渲染器资源从 `resources/app.asar` 拆分到同级独立归档 `resources/webview.asar`（约 375 MB，包含 `webview/index.html` 与 `webview/assets/**`），且 `ChatGPT.exe` 内嵌的 `ELECTRONASAR` PE 完整性资源改为同时记录 `resources\app.asar` 与 `resources\webview.asar` 两个 header SHA256。此前 `patch-app-asar.mjs`、`asar-integrity-resource.cjs`、`build-offline-package.ps1`、`verify-offline-package.ps1`、`gate-report.mjs`、`extract-webview-from-asar.mjs`、`offline-feature-probe.mjs`、`smoke-renderer-gates.mjs` 及 Web Gateway 官方包提取逻辑均假定 `webview/` 位于 `app.asar` 内部，导致 `patch-app-asar.mjs` 报错 `webview/assets directory not found` 且 `gate-report.mjs` 扫出 0 个门控。
+     - 同版本渲染器归档会话列表分页生成器（`webview/assets/async/410778.*.js`）在 `yield` 前新增了异步标题格式化 IIFE（`formattedTitle`），导致 `patchArchivedThreadsPartialList` 无法匹配。
+  2. **改动落点**：
+     - `scripts/asar-integrity-resource.cjs`：扩展 `updateEmbeddedAsarIntegrity` / `updateEmbeddedAsarIntegrityResource` 支持指定 `resourceFile`（默认 `resources\app.asar`，新增 `WEBVIEW_ASAR_RESOURCE_FILE = "resources\\webview.asar"`），按 JSON 键精确原地重写对应哈希并保持未知形态 fail-closed。
+     - `scripts/patch-app-asar.mjs`：兼容同级 `resources/webview.asar`（构建前同步执行未修补校验、独立解压与重打包，并在重打包后同步更新 `ChatGPT.exe` 中 `resources\webview.asar` 的 `ELECTRONASAR` 哈希）；更新 `ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE` 与替换逻辑以适配 `26.1123` 的异步 `formattedTitle` IIFE，同时保留格式化标题与离线缓存回放语义。
+     - `scripts/build-offline-package.ps1`、`scripts/verify-offline-package.ps1`、`scripts/gate-report.mjs`、`scripts/extract-webview-from-asar.mjs`、`scripts/offline-feature-probe.mjs`、`scripts/smoke-renderer-gates.mjs`：同步支持读取同级 `resources/webview.asar`；`verify-offline-package.ps1` 额外校验 `ChatGPT.exe` 内嵌 `ELECTRONASAR` 哈希与重打包后的 `app.asar` / `webview.asar` 一致。
+     - `web-gateway/gateway/src/official/AsarWebviewExtractor.ts`、`CodexBundleSourceInfoReader.ts`、`OfficialBundleCache.ts`：当 `app.asar` 不含 `webview/` 时回退从同级 `webview.asar` 解压渲染器资源，并将 `webview.asar` 的文件大小与修改时间纳入本地缓存失效判断。
+     - `scripts/test/asar-integrity-resource.test.cjs`、`scripts/test/current-bundle-compatibility.test.cjs`、`scripts/test/gate-report.test.cjs`、`web-gateway/gateway/test/appServerHostRunner.test.cjs`：补充双 `ELECTRONASAR` 条目重写与 fail-closed、`26.1123` 归档会话 `formattedTitle` 生成器、`gate-report` 与 Web Gateway 拆分 `webview.asar` 回归测试。
+     - `docs/baselines/gate-baseline.json`、`docs/baselines/offline-features.json`、`docs/offline-features.md`：同步至 `26.1123.12889.0`（634 个 Statsig ID，`9 new / 6 gone / 0 changed`；`22/51` 个设置分区离线可见，相对 `26.1120.6357.0` 无变化）。
+  3. **验证结果**：
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过；
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：308 项全部通过；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1123.12889.0` 完整离线包、跨平台 Web 包与安装器构建通过（`patch-app-asar.mjs` 全部补丁应用且零漂移，双 `ELECTRONASAR` 哈希已更新）；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1123.12889.0\build-metadata.json -RequireInstallerAsset`：ASAR 与双 `ELECTRONASAR` 完整性校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）及离线功能探针（`22/51` 设置分区可见）全量通过。
+  4. **未覆盖风险**：未人工点击桌面端“设置 → 数据控制 → 归档会话”交互验证 `formattedTitle` 展示效果，也未在真实用户环境中执行安装器升级/卸载全流程；Web Gateway 仅通过 9,287 个官方 chunk 的 `assetPatches` 零告警校验及 `app-server-host` Cap'n Web 集成测试，未在本版本上重新跑无头浏览器端到端点击。
+
+### English
+
+- Fixed offline package CI build failure on official build `26.1123.12889.0` (CI Run `46946468341`):
+  1. **Root cause**:
+     - Upstream split renderer assets out of `resources/app.asar` into a sibling `resources/webview.asar` (~375 MB containing `webview/index.html` and `webview/assets/**`) in `26.1123.12889.0`, and `ChatGPT.exe`'s embedded `ELECTRONASAR` PE integrity resource now lists SHA256 header hashes for both `resources\app.asar` and `resources\webview.asar`. `patch-app-asar.mjs`, `asar-integrity-resource.cjs`, `build-offline-package.ps1`, `verify-offline-package.ps1`, `gate-report.mjs`, `extract-webview-from-asar.mjs`, `offline-feature-probe.mjs`, `smoke-renderer-gates.mjs`, and the Web Gateway bundle extractor all assumed `webview/` lived inside `app.asar`, causing `patch-app-asar.mjs` to fail with `webview/assets directory not found` and `gate-report.mjs` to scan 0 gates.
+     - The archived threads pagination generator (`webview/assets/async/410778.*.js`) also wrapped its yielded page in an async title-formatting IIFE (`formattedTitle`), causing `patchArchivedThreadsPartialList` to miss.
+  2. **Changes applied**:
+     - `scripts/asar-integrity-resource.cjs`: generalized `updateEmbeddedAsarIntegrity` / `updateEmbeddedAsarIntegrityResource` to accept a target `resourceFile` (defaulting to `resources\app.asar` and exporting `WEBVIEW_ASAR_RESOURCE_FILE = "resources\\webview.asar"`), rewriting the exact JSON entry in place while staying fail-closed on drifted shapes.
+     - `scripts/patch-app-asar.mjs`: added sibling `resources/webview.asar` support (pristine check, separate extract/repack, and updating `resources\webview.asar` in `ChatGPT.exe`'s `ELECTRONASAR` resource); updated `ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE` and replacement to preserve the `26.1123` async `formattedTitle` IIFE along with offline cache replay.
+     - `scripts/build-offline-package.ps1`, `scripts/verify-offline-package.ps1`, `scripts/gate-report.mjs`, `scripts/extract-webview-from-asar.mjs`, `scripts/offline-feature-probe.mjs`, and `scripts/smoke-renderer-gates.mjs`: added sibling `resources/webview.asar` support; `verify-offline-package.ps1` also verifies that `ChatGPT.exe`'s embedded `ELECTRONASAR` header hashes match both repacked archives.
+     - `web-gateway/gateway/src/official/AsarWebviewExtractor.ts`, `CodexBundleSourceInfoReader.ts`, and `OfficialBundleCache.ts`: fall back to extracting `webview/` from sibling `webview.asar` when absent from `app.asar`, and track `webview.asar` size/mtime in bundle cache invalidation.
+     - `scripts/test/asar-integrity-resource.test.cjs`, `scripts/test/current-bundle-compatibility.test.cjs`, `scripts/test/gate-report.test.cjs`, and `web-gateway/gateway/test/appServerHostRunner.test.cjs`: added regression tests for dual-entry `ELECTRONASAR` rewriting, the `26.1123` `formattedTitle` archived-threads generator, `gate-report` split-asar scanning, and Web Gateway split-asar extraction/cache invalidation.
+     - `docs/baselines/gate-baseline.json`, `docs/baselines/offline-features.json`, and `docs/offline-features.md`: synced to `26.1123.12889.0` (634 Statsig IDs, `9 new / 6 gone / 0 changed`; `22/51` settings sections visible offline, unchanged from `26.1120.6357.0`).
+  3. **Verification**:
+     - `npm --prefix .\web-gateway run build:gateway`: succeeded;
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`: all 308 tests passed;
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`: full offline package, cross-platform web archive, and installer build succeeded for `26.1123.12889.0` (zero patch drift, both `ELECTRONASAR` hashes updated);
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1123.12889.0\build-metadata.json -RequireInstallerAsset`: ASAR + dual `ELECTRONASAR` verification, 90s direct-launch offline smoke (`direct-exe-survived-offline-launch`), and offline feature probe (`22/51` visible) all passed.
+  4. **Residual risk**: Settings -> Data controls -> Archived `formattedTitle` rendering was not manually clicked in desktop UI, and installer upgrade/uninstall flows were not re-executed on a live user profile; Web Gateway was validated via zero-warning `assetPatches` scan across all 9,287 chunks and `app-server-host` Cap'n Web tests rather than a fresh headless browser click-through.
+
 ## 2026-11-29
 
 ### 中文

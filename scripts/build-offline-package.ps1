@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$ConfigPath = 'config/offline-package.json',
     [switch]$SkipInstaller,
@@ -1026,24 +1026,33 @@ function Assert-PristineAppSource {
         throw "Pristine source check: app.asar was not found at $asarPath."
     }
 
+    $asarPaths = [System.Collections.Generic.List[string]]::new()
+    $asarPaths.Add($asarPath)
+    $webviewAsarPath = Join-Path $AppDir 'resources/webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath) {
+        $asarPaths.Add($webviewAsarPath)
+    }
+
     $marker = 'codex-offline:'
     $markerLength = $marker.Length
-    $stream = [System.IO.File]::OpenRead($asarPath)
-    try {
-        $buffer = New-Object byte[] (1MB)
-        $carry = ''
-        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-            $window = $carry + [System.Text.Encoding]::ASCII.GetString($buffer, 0, $read)
-            if ($window.Contains($marker)) {
-                throw "Pristine source check failed: $asarPath already contains codex-offline patch markers. The patcher only accepts an unpatched Store payload; delete the cached source export and re-extract the Store bundle."
+    foreach ($archivePath in $asarPaths) {
+        $stream = [System.IO.File]::OpenRead($archivePath)
+        try {
+            $buffer = New-Object byte[] (1MB)
+            $carry = ''
+            while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $window = $carry + [System.Text.Encoding]::ASCII.GetString($buffer, 0, $read)
+                if ($window.Contains($marker)) {
+                    throw "Pristine source check failed: $archivePath already contains codex-offline patch markers. The patcher only accepts an unpatched Store payload; delete the cached source export and re-extract the Store bundle."
+                }
+                # Keep the tail so a marker split across two reads is still seen.
+                $keep = [Math]::Min($window.Length, $markerLength)
+                $carry = $window.Substring($window.Length - $keep)
             }
-            # Keep the tail so a marker split across two reads is still seen.
-            $keep = [Math]::Min($window.Length, $markerLength)
-            $carry = $window.Substring($window.Length - $keep)
         }
-    }
-    finally {
-        $stream.Dispose()
+        finally {
+            $stream.Dispose()
+        }
     }
 }
 

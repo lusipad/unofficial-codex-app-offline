@@ -526,17 +526,24 @@ export function renderGateReportMarkdown(report, diff) {
 export function readAsarFiles(asarPath) {
   const asar = require('@electron/asar');
   const files = [];
-  for (const entry of asar.listPackage(asarPath)) {
-    const normalized = entry.replace(/\\/g, '/').replace(/^\//, '');
-    const surface = normalized.startsWith('webview/assets/')
-      ? 'renderer'
-      : normalized.startsWith('.vite/build/') ? 'main' : null;
-    if (!surface || !normalized.endsWith('.js')) continue;
-    files.push({
-      name: path.posix.basename(normalized),
-      surface,
-      content: asar.extractFile(asarPath, entry.replace(/^[\\/]/, '')).toString('utf8'),
-    });
+  const archives = [asarPath];
+  const siblingWebviewAsar = path.join(path.dirname(asarPath), 'webview.asar');
+  if (path.basename(asarPath).toLowerCase() !== 'webview.asar' && fs.existsSync(siblingWebviewAsar)) {
+    archives.push(siblingWebviewAsar);
+  }
+  for (const archivePath of archives) {
+    for (const entry of asar.listPackage(archivePath)) {
+      const normalized = entry.replace(/\\/g, '/').replace(/^\//, '');
+      const surface = normalized.startsWith('webview/assets/')
+        ? 'renderer'
+        : normalized.startsWith('.vite/build/') ? 'main' : null;
+      if (!surface || !normalized.endsWith('.js')) continue;
+      files.push({
+        name: path.posix.basename(normalized),
+        surface,
+        content: asar.extractFile(archivePath, entry.replace(/^[\\/]/, '')).toString('utf8'),
+      });
+    }
   }
   return files;
 }

@@ -177,6 +177,7 @@ const {
   DESKTOP_GATE_DENYLIST,
 } = require('../web-gateway/gateway/src/ipc/codex/capabilityContractData.cjs');
 const {
+  WEBVIEW_ASAR_RESOURCE_FILE,
   computeAsarHeaderHash,
   updateEmbeddedAsarIntegrityResource,
 } = require('./asar-integrity-resource.cjs');
@@ -2015,6 +2016,8 @@ try {
 }
 
 const asarPath = path.resolve(appDir, 'resources', 'app.asar');
+const webviewAsarPath = path.resolve(appDir, 'resources', 'webview.asar');
+const hasSeparateWebviewAsar = fs.existsSync(webviewAsarPath);
 
 if (!fs.existsSync(asarPath)) {
   console.error(`[patch-app-asar] app.asar not found: ${asarPath}`);
@@ -2023,10 +2026,15 @@ if (!fs.existsSync(asarPath)) {
 
 log(`Patching: ${asarPath}`);
 assertPristineAsar(asarPath);
+if (hasSeparateWebviewAsar) {
+  log(`Detected separate webview archive: ${webviewAsarPath}`);
+  assertPristineAsar(webviewAsarPath);
+}
 
 // Extract to a temp directory.
 const tmpDir = path.join(os.tmpdir(), `codex-asar-patch-${crypto.randomBytes(6).toString('hex')}`);
 fs.mkdirSync(tmpDir, { recursive: true });
+let webviewTmpDir = null;
 
 try {
   log('Extracting asar…');
@@ -2600,7 +2608,7 @@ try {
   // 26.1103 bundles this as an anonymous async generator expression without
   // an identifier before the parameter list.
   const ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE =
-    /async function\*(?<fn>[A-Za-z_$][\w$]*)?\((?<client>[A-Za-z_$][\w$]*),(?<host>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{let (?<send>[A-Za-z_$][\w$]*)=(?:(?:\(0,)?(?<sendFn>[A-Za-z_$][\w$.]*)\)?)\(\k<client>,\k<host>\),(?<seen>[A-Za-z_$][\w$]*)=new Set,(?<cursor>[A-Za-z_$][\w$]*)=null;do\{\k<signal>\.throwIfAborted\(\);let (?<page>[A-Za-z_$][\w$]*)=await \k<send>\.sendRequest\([`"]thread\/list[`"],\{archived:!0,cursor:\k<cursor>,limit:100,modelProviders:null,sortKey:[`"]updated_at[`"],sourceKinds:(?<sourceKinds>[A-Za-z_$][\w$.]*),useStateDbOnly:!0\},\{priority:[`"]background[`"],source:[`"]thread_list[`"]\}\);if\(\k<signal>\.throwIfAborted\(\),yield \k<page>\.data,(?:(?:\k<cursor>=\k<page>\.nextCursor,\k<cursor>!=null|\k<cursor>=\k<page>\.nextCursor,null!=\k<cursor>|null!=\(\k<cursor>=\k<page>\.nextCursor\))&&\k<seen>\.has\(\k<cursor>\)\))throw Error\([`"]App Server repeated an archived thread list cursor[`"]\);(?:\k<cursor>!=null|null!=\k<cursor>)&&\k<seen>\.add\(\k<cursor>\)\}while\((?:\k<cursor>!=null|null!=\k<cursor>)\)\}/;
+    /async function\*(?<fn>[A-Za-z_$][\w$]*)?\((?<client>[A-Za-z_$][\w$]*),(?<host>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{let (?<send>[A-Za-z_$][\w$]*)=(?:(?:\(0,)?(?<sendFn>[A-Za-z_$][\w$.]*)\)?)\(\k<client>,\k<host>\),(?<seen>[A-Za-z_$][\w$]*)=new Set,(?<cursor>[A-Za-z_$][\w$]*)=null;do\{\k<signal>\.throwIfAborted\(\);let (?<page>[A-Za-z_$][\w$]*)=await \k<send>\.sendRequest\([`"]thread\/list[`"],\{archived:!0,cursor:\k<cursor>,limit:100,modelProviders:null,sortKey:[`"]updated_at[`"],sourceKinds:(?<sourceKinds>[A-Za-z_$][\w$.]*),useStateDbOnly:!0\},\{priority:[`"]background[`"],source:[`"]thread_list[`"]\}\);if\(\k<signal>\.throwIfAborted\(\),yield (?<yieldExpr>\k<page>\.data|async function\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)\{let [A-Za-z_$][\w$]*=await (?:\(0,)?[A-Za-z_$][\w$.]*\)?\([A-Za-z_$][\w$]*\.map\([A-Za-z_$][\w$.]*\),[A-Za-z_$][\w$]*\);return [A-Za-z_$][\w$]*\.map\(\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)=>\(\{\.\.\.[A-Za-z_$][\w$]*,formattedTitle:[A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\}\)\)\}\(\k<page>\.data,\k<signal>\)),(?:(?:\k<cursor>=\k<page>\.nextCursor,\k<cursor>!=null|\k<cursor>=\k<page>\.nextCursor,null!=\k<cursor>|null!=\(\k<cursor>=\k<page>\.nextCursor\))&&\k<seen>\.has\(\k<cursor>\)\))throw Error\([`"]App Server repeated an archived thread list cursor[`"]\);(?:\k<cursor>!=null|null!=\k<cursor>)&&\k<seen>\.add\(\k<cursor>\)\}while\((?:\k<cursor>!=null|null!=\k<cursor>)\)\}/;
   function archivedThreadsReturnExpression(archived, failed, threads) {
     return `${archived}?(${failed}&&${threads}.length===0?` +
       `(globalThis.__codexOfflineArchivedThreadsCache??${threads}):` +
@@ -2610,11 +2618,12 @@ try {
     let next = content.replace(
         ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE,
         (_match, ...args) => {
-          const { fn, client, host, signal, send, sendFn, seen, cursor, page, sourceKinds } =
+          const { fn, client, host, signal, send, sendFn, seen, cursor, page, sourceKinds, yieldExpr } =
             args.at(-1);
           const failed = '_codexOfflineArchiveListFailed';
           const threads = '_codexOfflineArchivedThreads';
           const cache = '_codexOfflineArchivedThreadsCache';
+          const pageData = '_codexOfflineArchivedPageData';
           const invokeSend = sendFn.includes('.') ? `(0,${sendFn})` : sendFn;
           // Pages already yielded stay in the streamed query; a failure is
           // recorded instead of rethrown (aborts still propagate), and the last
@@ -2627,8 +2636,9 @@ try {
             `\`thread/list\`,{archived:!0,cursor:${cursor},limit:100,modelProviders:null,` +
             `sortKey:\`updated_at\`,sourceKinds:${sourceKinds},useStateDbOnly:!0},` +
             `{priority:\`background\`,source:\`thread_list\`});` +
-            `if(${signal}.throwIfAborted(),${threads}.push(...${page}.data),yield ${page}.data,` +
-            `${cursor}=${page}.nextCursor,` +
+            `${signal}.throwIfAborted();let ${pageData}=await (${yieldExpr});` +
+            `${threads}.push(...${pageData});yield ${pageData};` +
+            `if(${cursor}=${page}.nextCursor,` +
             `${cursor}!=null&&${seen}.has(${cursor}))throw Error(` +
             `\`App Server repeated an archived thread list cursor\`);` +
             `${cursor}!=null&&${seen}.add(${cursor})}while(${cursor}!=null)}` +
@@ -3703,10 +3713,31 @@ try {
   // Locale defaults & auth-method gates: cannot be handled at runtime
   // because they are static string literals with no IPC/network
   // interception surface.  Must be patched directly in the asar.
+  // 26.1123+ ships renderer assets in a sibling resources/webview.asar.
   // ═══════════════════════════════════════════════════════════════════
-  const assetsDir = path.join(tmpDir, 'webview', 'assets');
+  let webviewRootDir = tmpDir;
+  let assetsDir = path.join(tmpDir, 'webview', 'assets');
+  if (!fs.existsSync(assetsDir) && hasSeparateWebviewAsar) {
+    webviewTmpDir = path.join(
+      os.tmpdir(),
+      `codex-webview-asar-patch-${crypto.randomBytes(6).toString('hex')}`,
+    );
+    fs.mkdirSync(webviewTmpDir, { recursive: true });
+    log('Extracting webview.asar…');
+    const webviewExtraction = await extractAsarForPatch(webviewAsarPath, webviewTmpDir);
+    if (webviewExtraction.skippedUnpackedFiles.length > 0) {
+      log(
+        'webview.asar references unpacked entries absent from this Store bundle: ' +
+        webviewExtraction.skippedUnpackedFiles.join(', '),
+      );
+    }
+    webviewRootDir = webviewTmpDir;
+    assetsDir = path.join(webviewTmpDir, 'webview', 'assets');
+  }
   if (!fs.existsSync(assetsDir)) {
-    throw new Error('webview/assets directory not found. Package structure may have changed.');
+    throw new Error(
+      'webview/assets directory not found in app.asar or sibling webview.asar. Package structure may have changed.',
+    );
   }
   {
     const webviewJsFiles = listJavaScriptFiles(assetsDir);
@@ -3755,7 +3786,7 @@ try {
         patchComputerUseNodeReplDynamicTools(content);
       if (computerUseNodeReplDynamicToolsPatch.patched) {
         content = computerUseNodeReplDynamicToolsPatch.content;
-        computerUseNodeReplDynamicToolPatchedFiles.push(path.relative(tmpDir, filePath));
+        computerUseNodeReplDynamicToolPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (computerUseNodeReplDynamicToolsPatch.alreadyCorrect) {
         computerUseNodeReplDynamicToolAlreadyCorrect = true;
@@ -3765,7 +3796,7 @@ try {
         patchComputerUseNodeReplDynamicToolCall(content);
       if (computerUseNodeReplDynamicToolCallPatch.patched) {
         content = computerUseNodeReplDynamicToolCallPatch.content;
-        computerUseNodeReplDynamicToolCallPatchedFiles.push(path.relative(tmpDir, filePath));
+        computerUseNodeReplDynamicToolCallPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (computerUseNodeReplDynamicToolCallPatch.alreadyCorrect) {
         computerUseNodeReplDynamicToolCallAlreadyCorrect = true;
@@ -3775,7 +3806,7 @@ try {
         patchArchivedThreadsPartialList(content);
       if (archivedThreadsPartialListPatch.patched) {
         content = archivedThreadsPartialListPatch.content;
-        archivedThreadsPartialListPatchedFiles.push(path.relative(tmpDir, filePath));
+        archivedThreadsPartialListPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (archivedThreadsPartialListPatch.alreadyCorrect) {
         archivedThreadsPartialListAlreadyCorrect = true;
@@ -3785,7 +3816,7 @@ try {
         patchArchivedSettingsOfflineVisibility(content);
       if (archivedSettingsOfflineVisibilityPatch.patched) {
         content = archivedSettingsOfflineVisibilityPatch.content;
-        archivedSettingsOfflineVisibilityPatchedFiles.push(path.relative(tmpDir, filePath));
+        archivedSettingsOfflineVisibilityPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (archivedSettingsOfflineVisibilityPatch.alreadyCorrect) {
         archivedSettingsOfflineVisibilityAlreadyCorrect = true;
@@ -3794,7 +3825,7 @@ try {
       const modelDisplayNamePatch = patchModelDisplayNameFallback(content);
       if (modelDisplayNamePatch.patched) {
         content = modelDisplayNamePatch.content;
-        modelDisplayNamePatchedFiles.push(path.relative(tmpDir, filePath));
+        modelDisplayNamePatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (modelDisplayNamePatch.alreadyCorrect) {
         modelDisplayNameAlreadyCorrect = true;
@@ -3805,7 +3836,7 @@ try {
       ultraReasoningEffortSurfaceSeen ||= ultraReasoningEffortPatch.seen;
       if (ultraReasoningEffortPatch.patched) {
         content = ultraReasoningEffortPatch.content;
-        ultraReasoningEffortPatchedFiles.push(path.relative(tmpDir, filePath));
+        ultraReasoningEffortPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (ultraReasoningEffortPatch.alreadyCorrect) {
         ultraReasoningEffortAlreadyCorrect = true;
@@ -3820,7 +3851,7 @@ try {
       workspaceDependenciesSettingsSeen ||= workspaceDependenciesSettingsPatch.seen;
       if (workspaceDependenciesSettingsPatch.patched) {
         content = workspaceDependenciesSettingsPatch.content;
-        workspaceDependenciesSettingsPatchedFiles.push(path.relative(tmpDir, filePath));
+        workspaceDependenciesSettingsPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (workspaceDependenciesSettingsPatch.alreadyCorrect) {
         workspaceDependenciesSettingsAlreadyCorrect = true;
@@ -3866,7 +3897,7 @@ try {
       );
       if (defaultOnGateAtomPatch.patched) {
         content = defaultOnGateAtomPatch.content;
-        defaultOnGateAtomPatchedFiles.push(path.relative(tmpDir, filePath));
+        defaultOnGateAtomPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       }
       defaultOnGateAtomSeen ||= defaultOnGateAtomPatch.seen;
@@ -3877,7 +3908,7 @@ try {
       );
       if (unauthCapabilityPatch.patched) {
         content = unauthCapabilityPatch.content;
-        unauthCapabilityPatchedFiles.push(path.relative(tmpDir, filePath));
+        unauthCapabilityPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       }
       unauthCapabilitySeen ||= unauthCapabilityPatch.seen;
@@ -3926,7 +3957,7 @@ try {
       contextWindowUsageWebviewSeen ||= contextWindowUsagePatch.seen;
       if (contextWindowUsagePatch.patched) {
         content = contextWindowUsagePatch.content;
-        contextWindowUsageWebviewPatchedFiles.push(path.relative(tmpDir, filePath));
+        contextWindowUsageWebviewPatchedFiles.push(path.relative(webviewRootDir, filePath));
         changed = true;
       } else if (contextWindowUsagePatch.alreadyCorrect) {
         contextWindowUsageWebviewAlreadyCorrect = true;
@@ -4092,6 +4123,13 @@ try {
   // Remove backup only after successful repack.
   fs.rmSync(asarPath + '.orig', { force: true });
 
+  if (webviewTmpDir) {
+    log('Repacking webview.asar…');
+    fs.renameSync(webviewAsarPath, webviewAsarPath + '.orig');
+    await asar.createPackage(webviewTmpDir, webviewAsarPath);
+    fs.rmSync(webviewAsarPath + '.orig', { force: true });
+  }
+
   // Disable asar integrity validation fuse in the Electron binary so it
   // accepts the modified asar without crashing on hash mismatch.
   const exePath = path.resolve(appDir, MAIN_EXECUTABLE_NAME);
@@ -4124,14 +4162,32 @@ try {
   const integrityResult = updateEmbeddedAsarIntegrityResource(exePath, asarHeaderHash);
   if (integrityResult.status === 'updated') {
     log(
-      `Embedded asar integrity resource updated ` +
+      `Embedded app.asar integrity resource updated ` +
         `(${integrityResult.oldHash} -> ${asarHeaderHash}).`,
     );
   } else {
     log('Main executable has no embedded asar integrity resource; nothing to update.');
   }
 
+  if (webviewTmpDir) {
+    const webviewAsarHeaderHash = computeAsarHeaderHash(webviewAsarPath);
+    const webviewIntegrityResult = updateEmbeddedAsarIntegrityResource(
+      exePath,
+      webviewAsarHeaderHash,
+      WEBVIEW_ASAR_RESOURCE_FILE,
+    );
+    if (webviewIntegrityResult.status === 'updated') {
+      log(
+        `Embedded webview.asar integrity resource updated ` +
+          `(${webviewIntegrityResult.oldHash} -> ${webviewAsarHeaderHash}).`,
+      );
+    }
+  }
+
   log('Done.');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+  if (webviewTmpDir) {
+    fs.rmSync(webviewTmpDir, { recursive: true, force: true });
+  }
 }

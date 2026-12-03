@@ -117,27 +117,48 @@ fs.mkdirSync(webviewDestDir, { recursive: true });
 const hostDestDir = path.join(path.dirname(webviewDestDir), "host");
 fs.rmSync(hostDestDir, { recursive: true, force: true });
 
+function extractWebviewFromArchive(archivePath) {
+  let count = 0;
+  let bytes = 0;
+  for (const rawEntry of asar.listPackage(archivePath)) {
+    const archiveEntry = stripArchiveRoot(rawEntry);
+    const entry = normalizeArchiveEntry(rawEntry);
+    if (!entry.startsWith("webview/")) continue;
+    const relativeEntryPath = entry.slice("webview/".length);
+    if (!relativeEntryPath) continue;
+
+    const stat = asar.statFile(archivePath, archiveEntry);
+    if (stat && stat.files) continue;
+
+    const data = asar.extractFile(archivePath, archiveEntry);
+    writeFile(resolveDestination(webviewDestDir, relativeEntryPath), data);
+    count += 1;
+    bytes += data.length;
+  }
+  return { count, bytes };
+}
+
 let fileCount = 0;
 let byteCount = 0;
 let hostFileCount = 0;
 let hostByteCount = 0;
+
+const appWebviewResult = extractWebviewFromArchive(asarPath);
+fileCount += appWebviewResult.count;
+byteCount += appWebviewResult.bytes;
+
+if (fileCount === 0) {
+  const siblingWebviewAsar = path.join(path.dirname(asarPath), "webview.asar");
+  if (fs.existsSync(siblingWebviewAsar)) {
+    const siblingWebviewResult = extractWebviewFromArchive(siblingWebviewAsar);
+    fileCount += siblingWebviewResult.count;
+    byteCount += siblingWebviewResult.bytes;
+  }
+}
+
 for (const rawEntry of asar.listPackage(asarPath)) {
   const archiveEntry = stripArchiveRoot(rawEntry);
   const entry = normalizeArchiveEntry(rawEntry);
-  if (entry.startsWith("webview/")) {
-    const relativeEntryPath = entry.slice("webview/".length);
-    if (!relativeEntryPath) continue;
-
-    const stat = asar.statFile(asarPath, archiveEntry);
-    if (stat && stat.files) continue;
-
-    const data = asar.extractFile(asarPath, archiveEntry);
-    writeFile(resolveDestination(webviewDestDir, relativeEntryPath), data);
-    fileCount += 1;
-    byteCount += data.length;
-    continue;
-  }
-
   if (entry.startsWith(".vite/build/")) {
     const relativeHostEntry = entry.slice(".vite/build/".length);
     if (!relativeHostEntry || relativeHostEntry.includes("/")) continue;

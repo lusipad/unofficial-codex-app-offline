@@ -1377,6 +1377,7 @@ try {
 
     $asarPath = Join-Path $portableRoot '_internal\app\resources\app.asar'
     $verifyAsarScript = @'
+const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
 
@@ -1611,10 +1612,34 @@ function normalize(entry) {
   return entry.replace(/\\/g, '/').replace(/^\.?\//, '');
 }
 
-const rawEntries = asar.listPackage(asarPath);
-const entryMap = new Map(
-  rawEntries.map(entry => [normalize(entry), entry.replace(/^[\\/]+/, '')])
-);
+const webviewAsarPath = path.join(path.dirname(asarPath), 'webview.asar');
+const hasSeparateWebviewAsar = fs.existsSync(webviewAsarPath);
+const entryMap = new Map();
+for (const rawEntry of asar.listPackage(asarPath)) {
+  entryMap.set(normalize(rawEntry), {
+    archivePath: asarPath,
+    archiveEntry: rawEntry.replace(/^[\\/]+/, ''),
+  });
+}
+if (hasSeparateWebviewAsar) {
+  for (const rawEntry of asar.listPackage(webviewAsarPath)) {
+    const key = normalize(rawEntry);
+    if (!entryMap.has(key)) {
+      entryMap.set(key, {
+        archivePath: webviewAsarPath,
+        archiveEntry: rawEntry.replace(/^[\\/]+/, ''),
+      });
+    }
+  }
+}
+function statArchiveEntry(entry) {
+  const ref = entryMap.get(entry);
+  return asar.statFile(ref.archivePath, ref.archiveEntry);
+}
+function readArchiveEntryText(entry) {
+  const ref = entryMap.get(entry);
+  return asar.extractFile(ref.archivePath, ref.archiveEntry).toString('utf8');
+}
 const entries = Array.from(entryMap.keys());
 
 const importSettingsGateEntries = entries.filter(entry =>
@@ -1624,9 +1649,9 @@ const effectiveImportSettingsGateEntries = importSettingsGateEntries.length > 0
   ? importSettingsGateEntries
   : entries.filter(entry => {
       if (!/(^|\/)webview\/assets\/(?:async\/)?[^/]+\.js$/.test(entry)) return false;
-      const stat = asar.statFile(asarPath, entryMap.get(entry));
+      const stat = statArchiveEntry(entry);
       if (stat.size < 100000) return false;
-      const content = asar.extractFile(asarPath, entryMap.get(entry)).toString('utf8');
+      const content = readArchiveEntryText(entry);
       return content.includes('3278809559');
     });
 if (importSettingsGateEntries.length === 0 && effectiveImportSettingsGateEntries.length === 0) {
@@ -1634,7 +1659,7 @@ if (importSettingsGateEntries.length === 0 && effectiveImportSettingsGateEntries
 }
 const currentImportSettingsGateIds = new Set();
 for (const entry of effectiveImportSettingsGateEntries) {
-  const content = asar.extractFile(asarPath, entryMap.get(entry)).toString('utf8');
+  const content = readArchiveEntryText(entry);
   for (const match of content.matchAll(/`(\d+)`/g)) {
     if (entry.includes('import-settings-gate-')) {
       currentImportSettingsGateIds.add(match[1]);
@@ -1663,7 +1688,7 @@ if (!entryMap.has('package.json')) {
   throw new Error('package.json was not found inside app.asar.');
 }
 
-const pkg = JSON.parse(asar.extractFile(asarPath, entryMap.get('package.json')).toString('utf8'));
+const pkg = JSON.parse(readArchiveEntryText('package.json'));
 const main = normalize(pkg.main || 'index.js');
 const mainCandidates = [main];
 
@@ -1676,7 +1701,7 @@ if (!mainEntry) {
   throw new Error(`Could not resolve the main entry inside app.asar: ${mainCandidates.join(', ')}`);
 }
 
-const mainContent = asar.extractFile(asarPath, entryMap.get(mainEntry)).toString('utf8');
+const mainContent = readArchiveEntryText(mainEntry);
 if (!mainContent.includes(STDIO_WRITE_ERROR_GUARD_MARKER)) {
   throw new Error('Asynchronous stdout/stderr write error guard is missing from the main entry.');
 }
@@ -1755,7 +1780,7 @@ const legacyPluginRendererPatchResiduals = [];
 const ultraReasoningEffortResiduals = [];
 
 for (const entry of javaScriptEntries) {
-  const content = asar.extractFile(asarPath, entryMap.get(entry)).toString('utf8');
+  const content = readArchiveEntryText(entry);
   allJavaScriptContent.push(content);
   for (const marker of LEGACY_PLUGIN_RENDERER_PATCH_MARKERS) {
     if (content.includes(marker)) {
@@ -2079,7 +2104,7 @@ if (!fastModeAuthPatched) {
 
 let webviewEntry = entries.find(entry => /(^|\/)webview\/assets\/index-[^/]+\.js$/.test(entry));
 if (!webviewEntry && entryMap.has('webview/index.html')) {
-  const indexHtml = asar.extractFile(asarPath, entryMap.get('webview/index.html')).toString('utf8');
+  const indexHtml = readArchiveEntryText('webview/index.html');
   const entryScriptNames = [...indexHtml.matchAll(/<script\b[^>]*\bsrc=["'](?:(?:\.\/|\/)?assets\/)?([^"'?#]+\.js)["']/gi)].map(m => m[1]);
   webviewEntry = entries.find(entry => entryScriptNames.some(name => entry.endsWith('/' + name) || entry === name));
 }
@@ -2312,6 +2337,36 @@ if (appContainedCoreValue === '1') {
     'bootstrap would call the native updater getCurrentPackageFamily() before ' +
     'importing the main app and the package would launch to nothing outside MSIX.'
   );
+}
+const {
+  DEFAULT_ASAR_RESOURCE_FILE,
+  WEBVIEW_ASAR_RESOURCE_FILE,
+  computeAsarHeaderHash,
+  hasEmbeddedAsarIntegrityResource,
+  updateEmbeddedAsarIntegrity,
+} = require(path.join(repoRoot, 'scripts', 'asar-integrity-resource.cjs'));
+const exePath = path.join(path.dirname(path.dirname(asarPath)), 'ChatGPT.exe');
+if (fs.existsSync(exePath)) {
+  const exeBuffer = fs.readFileSync(exePath);
+  if (hasEmbeddedAsarIntegrityResource(exeBuffer)) {
+    const archivesToCheck = [
+      { archivePath: asarPath, resourceFile: DEFAULT_ASAR_RESOURCE_FILE },
+    ];
+    if (hasSeparateWebviewAsar) {
+      archivesToCheck.push({ archivePath: webviewAsarPath, resourceFile: WEBVIEW_ASAR_RESOURCE_FILE });
+    }
+    for (const { archivePath, resourceFile } of archivesToCheck) {
+      const expectedHash = computeAsarHeaderHash(archivePath);
+      const checkBuffer = Buffer.from(exeBuffer);
+      const checkResult = updateEmbeddedAsarIntegrity(checkBuffer, expectedHash, resourceFile);
+      if (checkResult.status !== 'updated' || checkResult.oldHash !== expectedHash) {
+        throw new Error(
+          `Embedded ELECTRONASAR hash mismatch for ${resourceFile}: ` +
+          `executable has ${checkResult.oldHash || 'missing'}, archive header hash is ${expectedHash}.`
+        );
+      }
+    }
+  }
 }
 console.log(`[verify-offline-package] Verified app.asar patches in ${path.basename(asarPath)}`);
 '@

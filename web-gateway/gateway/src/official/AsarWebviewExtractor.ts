@@ -44,7 +44,22 @@ class AsarWebviewExtractor {
   }
 
   extract(asarPath: string, webviewDestDir: string): any {
-    const entries = this.archive.listPackage(asarPath);
+    let result = this.extractWebviewFromArchive(asarPath, webviewDestDir);
+    if (result.fileCount === 0) {
+      const siblingWebviewAsar = path.join(path.dirname(asarPath), "webview.asar");
+      if (this.fileSystem.exists(siblingWebviewAsar)) {
+        result = this.extractWebviewFromArchive(siblingWebviewAsar, webviewDestDir);
+      }
+    }
+
+    if (!this.fileSystem.exists(path.join(webviewDestDir, "index.html"))) {
+      throw new Error(`从 ${asarPath} 解压出的 Codex webview 缺少 index.html`);
+    }
+    return result;
+  }
+
+  private extractWebviewFromArchive(archivePath: string, webviewDestDir: string): { fileCount: number; byteCount: number } {
+    const entries = this.archive.listPackage(archivePath);
     let fileCount = 0;
     let byteCount = 0;
 
@@ -55,19 +70,16 @@ class AsarWebviewExtractor {
       const rel = entry.slice("webview/".length);
       if (!rel) continue;
 
-      const stat = this.archive.statFile(asarPath, archiveEntry);
+      const stat = this.archive.statFile(archivePath, archiveEntry);
       if (stat && stat.files) continue;
 
-      const data = this.archive.extractFile(asarPath, archiveEntry);
+      const data = this.archive.extractFile(archivePath, archiveEntry);
       const dest = this.pathGuard.resolve(webviewDestDir, rel);
       this.fileSystem.writeFile(dest, data);
       fileCount += 1;
       byteCount += data.length;
     }
 
-    if (!this.fileSystem.exists(path.join(webviewDestDir, "index.html"))) {
-      throw new Error(`从 ${asarPath} 解压出的 Codex webview 缺少 index.html`);
-    }
     return { fileCount, byteCount };
   }
 

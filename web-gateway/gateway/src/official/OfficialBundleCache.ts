@@ -37,6 +37,14 @@ class OfficialBundleRefreshPolicy {
     if (Number(manifest.sourceAsarMtimeMs) !== sourceInfo.sourceAsarMtimeMs) {
       return `app.asar 修改时间变化：${manifest.sourceAsarMtimeMs} -> ${sourceInfo.sourceAsarMtimeMs}`;
     }
+    if (Number.isFinite(Number(sourceInfo?.sourceWebviewAsarSize)) && sourceInfo.sourceWebviewAsarSize !== null) {
+      if (Number(manifest.sourceWebviewAsarSize) !== sourceInfo.sourceWebviewAsarSize) {
+        return `webview.asar 文件大小变化：${manifest.sourceWebviewAsarSize ?? "none"} -> ${sourceInfo.sourceWebviewAsarSize}`;
+      }
+      if (Number(manifest.sourceWebviewAsarMtimeMs) !== sourceInfo.sourceWebviewAsarMtimeMs) {
+        return `webview.asar 修改时间变化：${manifest.sourceWebviewAsarMtimeMs ?? "none"} -> ${sourceInfo.sourceWebviewAsarMtimeMs}`;
+      }
+    }
     if (!webviewReady) return "已处理的 webview 缓存缺失或不完整";
     if (sourceInfo?.hasAppServerHost && !hostReady) return "app-server-host 缓存缺失";
     return "";
@@ -154,6 +162,12 @@ class OfficialBundleManifestFactory {
       build: sourceInfo.build,
       sourceAsarSize: sourceInfo.sourceAsarSize,
       sourceAsarMtimeMs: sourceInfo.sourceAsarMtimeMs,
+      ...(sourceInfo.sourceWebviewAsarSize != null
+        ? {
+            sourceWebviewAsarSize: sourceInfo.sourceWebviewAsarSize,
+            sourceWebviewAsarMtimeMs: sourceInfo.sourceWebviewAsarMtimeMs,
+          }
+        : {}),
       processedAt: new Date().toISOString(),
     };
   }

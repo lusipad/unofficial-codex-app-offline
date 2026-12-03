@@ -1,6 +1,7 @@
 // @ts-nocheck
 export {};
 
+const path = require("path");
 const { execFileSync } = require("child_process");
 const { AsarFileIdentity } = require("./AsarFileIdentity");
 
@@ -24,6 +25,10 @@ class CodexBundleSourceInfoReader {
     const plistInfo = layout.infoPlistPath ? this.readInfoPlist(layout.infoPlistPath) : null;
     const packageInfo = this.archive.extractJson(layout.asarPath, "package.json") || {};
     const asarIdentity = AsarFileIdentity.read(layout.asarPath, this.fileSystem);
+    const webviewAsarPath = path.join(path.dirname(layout.asarPath), "webview.asar");
+    const webviewAsarIdentity = this.fileSystem.exists(webviewAsarPath)
+      ? AsarFileIdentity.read(webviewAsarPath, this.fileSystem)
+      : null;
     let hasAppServerHost = false;
     try {
       const entries = this.archive.listPackage(layout.asarPath);
@@ -58,6 +63,8 @@ class CodexBundleSourceInfoReader {
       ),
       sourceAsarSize: asarIdentity.size,
       sourceAsarMtimeMs: asarIdentity.mtimeMs,
+      sourceWebviewAsarSize: webviewAsarIdentity ? webviewAsarIdentity.size : null,
+      sourceWebviewAsarMtimeMs: webviewAsarIdentity ? webviewAsarIdentity.mtimeMs : null,
       hasAppServerHost,
       layoutKind: layout.layoutKind,
       platformHint: layout.platformHint,

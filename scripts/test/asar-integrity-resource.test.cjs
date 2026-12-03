@@ -17,6 +17,8 @@ try {
 }
 
 const {
+  DEFAULT_ASAR_RESOURCE_FILE,
+  WEBVIEW_ASAR_RESOURCE_FILE,
   computeAsarHeaderHash,
   updateEmbeddedAsarIntegrity,
   updateEmbeddedAsarIntegrityResource,
@@ -122,3 +124,39 @@ test(
   assert.notEqual(headerHash, wholeFile);
   },
 );
+
+test("rewrites both app.asar and webview.asar hashes independently in 26.1123+ dual-entry payloads", () => {
+  const webviewOld = "c".repeat(64);
+  const webviewNew = "d".repeat(64);
+  const dualPayload = JSON.stringify([
+    { file: DEFAULT_ASAR_RESOURCE_FILE, alg: "SHA256", value: OLD_HASH },
+    { file: WEBVIEW_ASAR_RESOURCE_FILE, alg: "SHA256", value: webviewOld },
+  ]);
+  const exeBuffer = buildExeBuffer({ payload: dualPayload });
+  const originalLength = exeBuffer.length;
+
+  const appResult = updateEmbeddedAsarIntegrity(exeBuffer, NEW_HASH);
+  const webviewResult = updateEmbeddedAsarIntegrity(
+    exeBuffer,
+    webviewNew,
+    WEBVIEW_ASAR_RESOURCE_FILE,
+  );
+
+  assert.deepEqual(appResult, { status: "updated", oldHash: OLD_HASH });
+  assert.deepEqual(webviewResult, { status: "updated", oldHash: webviewOld });
+  assert.equal(exeBuffer.length, originalLength);
+  const jsonStart = exeBuffer.indexOf(Buffer.from('[{"file"', "latin1"));
+  const jsonEnd = exeBuffer.indexOf(Buffer.from("}]", "latin1")) + 2;
+  assert.deepEqual(JSON.parse(exeBuffer.toString("latin1", jsonStart, jsonEnd)), [
+    { file: "resources\\app.asar", alg: "SHA256", value: NEW_HASH },
+    { file: "resources\\webview.asar", alg: "SHA256", value: webviewNew },
+  ]);
+});
+
+test("fails closed when ELECTRONASAR is present but lacks the requested webview.asar entry", () => {
+  const exeBuffer = buildExeBuffer();
+  assert.throws(
+    () => updateEmbeddedAsarIntegrity(exeBuffer, NEW_HASH, WEBVIEW_ASAR_RESOURCE_FILE),
+    /ELECTRONASAR/,
+  );
+});

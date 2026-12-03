@@ -1,9 +1,18 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { pathToFileURL } = require("node:url");
+
+let asar = null;
+try {
+  asar = require("@electron/asar");
+} catch {
+  asar = null;
+}
 
 const repoRoot = path.resolve(__dirname, "../..");
 const loadGateReport = () =>
@@ -168,3 +177,40 @@ test("gate report discovers Rspack Statsig wrapper readers even with >60% unseed
   assert.deepEqual(byId.get("9999999").kinds, ["config"]);
   assert.ok(!byId.has("30000"));
 });
+
+test(
+  "readAsarFiles scans sibling webview.asar alongside app.asar (26.1123+ layout)",
+  { skip: asar === null ? "@electron/asar is not installed yet" : false },
+  async (t) => {
+    const { readAsarFiles } = await loadGateReport();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-report-split-asar-"));
+    t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+    const appSrc = path.join(tmpDir, "app-src");
+    fs.mkdirSync(path.join(appSrc, ".vite", "build"), { recursive: true });
+    fs.writeFileSync(path.join(appSrc, ".vite", "build", "main.js"), "client.checkGate(`5555555`);");
+
+    const webviewSrc = path.join(tmpDir, "webview-src");
+    fs.mkdirSync(path.join(webviewSrc, "webview", "assets", "async"), { recursive: true });
+    fs.writeFileSync(
+      path.join(webviewSrc, "webview", "assets", "async", "1234.abc.js"),
+      "client.checkGate(`1000100`);",
+    );
+
+    const resourcesDir = path.join(tmpDir, "resources");
+    fs.mkdirSync(resourcesDir, { recursive: true });
+    const appAsarPath = path.join(resourcesDir, "app.asar");
+    const webviewAsarPath = path.join(resourcesDir, "webview.asar");
+    await asar.createPackage(appSrc, appAsarPath);
+    await asar.createPackage(webviewSrc, webviewAsarPath);
+
+    const files = readAsarFiles(appAsarPath);
+    assert.deepEqual(
+      files.map((f) => ({ name: f.name, surface: f.surface })).sort((a, b) => a.name.localeCompare(b.name)),
+      [
+        { name: "1234.abc.js", surface: "renderer" },
+        { name: "main.js", surface: "main" },
+      ],
+    );
+  },
+);
