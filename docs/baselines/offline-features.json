@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "26.1123.12889.0",
+  "version": "26.1201.5006.0",
   "mode": "api-key",
   "groups": [
     {
@@ -95,6 +95,12 @@
           "reason": null
         },
         {
+          "slug": "accessibility",
+          "visible": true,
+          "label": "辅助功能",
+          "reason": null
+        },
+        {
           "slug": "notifications",
           "visible": true,
           "label": "通知",
@@ -129,6 +135,12 @@
           "visible": true,
           "label": "键盘快捷键",
           "reason": null
+        },
+        {
+          "slug": "native-companion",
+          "visible": false,
+          "label": "原生伴侣应用",
+          "reason": "上游当前对所有用户隐藏"
         },
         {
           "slug": "debug",

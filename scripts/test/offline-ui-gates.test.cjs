@@ -109,6 +109,80 @@ test("package verification fails closed when the current import settings gate ch
   );
 });
 
+test("26.1201 package verification accepts graduated import settings only when kill-switch stays denied", () => {
+  const importSettingsBlockStart = verifyScriptSource.indexOf(
+    "const importSettingsGateEntries = entries.filter(entry =>",
+  );
+  const importSettingsBlockEnd = verifyScriptSource.indexOf(
+    "\n\nif (!entryMap.has('package.json')) {",
+    importSettingsBlockStart,
+  );
+  const importSettingsBlock = verifyScriptSource.slice(
+    importSettingsBlockStart,
+    importSettingsBlockEnd,
+  );
+
+  function runImportSettingsVerifier({
+    files,
+    denylist = contract.DESKTOP_GATE_DENYLIST,
+    overrides = contract.STATSIG_DEFAULT_FEATURE_OVERRIDES,
+  }) {
+    const entries = Object.keys(files);
+    const fn = Function(
+      "entries",
+      "statArchiveEntry",
+      "readArchiveEntryText",
+      "STATSIG_DEFAULT_FEATURE_OVERRIDES",
+      "DESKTOP_ASAR_KNOWN_GATE_IDS",
+      "REQUIRED_STATSIG_FEATURE_MARKERS",
+      "DESKTOP_GATE_DENYLIST",
+      `"use strict";\n${importSettingsBlock}`,
+    );
+    fn(
+      entries,
+      (entry) => ({ size: Math.max(files[entry].length, 150000) }),
+      (entry) => files[entry],
+      overrides,
+      contract.DESKTOP_ASAR_KNOWN_GATE_IDS,
+      contract.REQUIRED_STATSIG_FEATURE_MARKERS,
+      denylist,
+    );
+  }
+
+  const validFiles = {
+    "webview/assets/async/461830.29660f2c9f.js":
+      'switch(e.slug){case"import":return{visible:!tJ&&!tl,pending:tJ};}',
+    "webview/assets/async/710843.f4148803f3.js":
+      'Igx9:(function(e,t,n){n.d(t,{},{EF:["external-agent-import-status"]})}),' +
+      'N34f:(function(e,t,n){let a=(0,r.vP)(i.u,()=>null);n.d(t,{},{I:a,o:function(e,t){null==e.get(a)&&e.set(a,t.checkGate("2373428540"))}})})',
+  };
+
+  assert.doesNotThrow(() => runImportSettingsVerifier({ files: validFiles }));
+
+  // Reintroducing a positive gate on Settings -> Import must fail closed
+  assert.throws(
+    () =>
+      runImportSettingsVerifier({
+        files: {
+          ...validFiles,
+          "webview/assets/async/461830.29660f2c9f.js":
+            'switch(e.slug){case"import":return{visible:!tJ&&tNew&&!tl,pending:tJ};}',
+        },
+      }),
+    /Current import settings gate chunk was not found/,
+  );
+
+  // Removing the kill-switch from DESKTOP_GATE_DENYLIST must fail closed
+  assert.throws(
+    () =>
+      runImportSettingsVerifier({
+        files: validFiles,
+        denylist: contract.DESKTOP_GATE_DENYLIST.filter((id) => id !== "2373428540"),
+      }),
+    /kill-switch gate/,
+  );
+});
+
 test("runtime gate fallback patches custom sessions and asynchronous IPC results", () => {
   assert.match(
     initSource,

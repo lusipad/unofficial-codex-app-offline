@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-06
+
+### 中文
+
+- 修复 `26.1201.5006.0` 官方包离线构建与验证失败问题（CI Run `47557073731` / Issue `#150`）：
+  1. **根因**：
+     - 上游在 `26.1201.5006.0` 的桌面 Git worker（`.vite/build/worker.js`）重构了 permanent worktrees 的 starting-ref 解析函数，向 `upstream-ref` 查询传入 `"full"` 参数并直接比较完整远端引用与 `right-ahead` 状态（不再在函数体内拼接 `` `refs/remotes/${a}` ``），导致 `patchWorktreeHeadRefResolver` fail-closed 失配。
+     - 同版本渲染器动态工具构建器 `JGl5.Nz`（`webview/assets/async/710843.*.js`）移除了 `supportsNamespaces` 三元回退分支，改为基于 `eagerToolNames` / `deferredToolNames` 无条件返回顶层 `namespace` 数组，导致 `patchComputerUseNodeReplDynamicTools` 与 `verify-offline-package.ps1` 的顶层 `node_repl` 断言失配。
+     - 同版本「设置 → 导入」移除了已全量毕业的正向 Statsig gate `3278809559`（`case "import"` 现仅检查 `!statsigLoading && !killSwitch`，由反向 kill-switch `2373428540` 控制），导致 `verify-offline-package.ps1` 查找 `3278809559` 时报 `Current import settings gate chunk was not found in app.asar.`。
+  2. **改动落点**：
+     - `scripts/patch-app-asar.mjs`：更新 `patchWorktreeHeadRefResolver` 兼容 `26.1201` 带 `"full"` 参数与直接 `right-ahead` 比较的解析器前缀；更新 `COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE` 与替换函数，适配无条件返回顶层 `namespace` 数组的 `JGl5.Nz` 形态，未知结构仍保持 fail-closed。
+     - `scripts/verify-offline-package.ps1`：同步支持无三元回退分支的顶层 `node_repl` namespace 校验（仍拒绝嵌套进 `tools` 数组的错误形态）；在正向 `import-settings-gate` 毕业缺席时校验 `case "import"` 的纯反向门控形态并断言 kill-switch `2373428540` 保留在 `DESKTOP_GATE_DENYLIST` 中（若未来重新引入正向门控仍会 fail-closed）。
+     - `scripts/test/current-bundle-compatibility.test.cjs`、`scripts/test/offline-ui-gates.test.cjs`：新增 `26.1201` worktree starting-ref 解析器、无条件 namespace 动态工具列表及「设置 → 导入」毕业门控验证器回归测试。
+     - `scripts/offline-feature-expectations.json`、`docs/baselines/gate-baseline.json`、`docs/baselines/offline-features.json`、`docs/offline-features.md`、`docs/architecture/plan-b-patch-migration-inventory.md`：审阅并同步 `26.1201.5006.0` Statsig gate 基线（633 个 ID，`11 new / 12 gone / 0 changed` vs `26.1123.12889.0`）与离线功能探针基线（`23/53` 个设置分区离线可见：新增「辅助功能」可见、「`native-companion`」上游默认隐藏）。
+  3. **验证结果**：
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：310 项全部通过；
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1201.5006.0` 完整离线包、跨平台 Web 包与安装器构建通过（`patch-app-asar.mjs` 零补丁漂移，双 `ELECTRONASAR` 哈希已更新）；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1201.5006.0\build-metadata.json -RequireInstallerAsset`：ASAR 与双 `ELECTRONASAR` 完整性校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）及离线功能探针（`23/53` 设置分区可见）全量通过；
+     - 安装包路径：`dist/offline/codex-offline-26.1201.5006.0/codex-offline-26.1201.5006.0-setup.exe`（SHA256：`5E8D6F6E0D8CA2CD4CE5AA407113592D787369AE107E554D0377179D7BB566C9`）。
+  4. **未覆盖风险**：未在真实 Git 仓库中人工点击新建 permanent worktree 端到端流程，也未在真实用户环境中执行安装器升级/卸载全流程；Web Gateway 通过全部官方 chunk 的 `assetPatches` 零告警扫描及单元集成测试，未在本版本上额外执行浏览器手动点击交互。
+
+### English
+
+- Fixed offline package build and verification failures on official build `26.1201.5006.0` (CI Run `47557073731` / Issue `#150`):
+  1. **Root cause**:
+     - Upstream refactored the permanent worktree starting-ref resolver in `.vite/build/worker.js` to pass `"full"` to the `upstream-ref` lookup and compare directly against the `right-ahead` state without constructing `` `refs/remotes/${a}` `` inline, causing `patchWorktreeHeadRefResolver` to fail closed.
+     - The renderer dynamic tools builder `JGl5.Nz` (`webview/assets/async/710843.*.js`) dropped its `supportsNamespaces` fallback branch and now unconditionally returns the top-level `namespace` array using `eagerToolNames` / `deferredToolNames`, causing `patchComputerUseNodeReplDynamicTools` and `verify-offline-package.ps1`'s top-level `node_repl` check to miss.
+     - Upstream graduated the positive Statsig gate `3278809559` for Settings → Import (`case "import"` now checks only `!statsigLoading && !killSwitch`, guarded by inverted kill-switch `2373428540`), causing `verify-offline-package.ps1` to fail with `Current import settings gate chunk was not found in app.asar.`.
+  2. **Changes applied**:
+     - `scripts/patch-app-asar.mjs`: updated `patchWorktreeHeadRefResolver` for the `26.1201` `"full"` upstream-ref lookup + inline `right-ahead` comparison shape, and updated `COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE` / replacement for the unconditional top-level `namespace` array return while keeping unknown shapes fail-closed.
+     - `scripts/verify-offline-package.ps1`: accepted the unconditional top-level `node_repl` namespace array return while still rejecting nested `tools` placement; accepted the graduated Settings → Import visibility branch when its `2373428540` kill-switch remains in `DESKTOP_GATE_DENYLIST` while failing closed if a positive gate is reintroduced.
+     - `scripts/test/current-bundle-compatibility.test.cjs` and `scripts/test/offline-ui-gates.test.cjs`: added regression tests for the `26.1201` worktree resolver, unconditional dynamic tools namespace return, and graduated Import settings verifier checks.
+     - `scripts/offline-feature-expectations.json`, `docs/baselines/gate-baseline.json`, `docs/baselines/offline-features.json`, `docs/offline-features.md`, and `docs/architecture/plan-b-patch-migration-inventory.md`: audited and synced `26.1201.5006.0` Statsig gate baseline (633 IDs, `11 new / 12 gone / 0 changed` vs `26.1123.12889.0`) and offline feature baseline (`23/53` settings sections visible offline: added visible `accessibility` and upstream-hidden `native-companion`).
+  3. **Verification**:
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`: all 310 tests passed;
+     - `npm --prefix .\web-gateway run build:gateway`: succeeded;
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`: full offline package, cross-platform web archive, and installer build succeeded for `26.1201.5006.0` (zero patch drift, both `ELECTRONASAR` hashes updated);
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1201.5006.0\build-metadata.json -RequireInstallerAsset`: ASAR + dual `ELECTRONASAR` verification, 90s direct-launch offline smoke (`direct-exe-survived-offline-launch`), and offline feature probe (`23/53` visible) all passed;
+     - Installer path: `dist/offline/codex-offline-26.1201.5006.0/codex-offline-26.1201.5006.0-setup.exe` (SHA256: `5E8D6F6E0D8CA2CD4CE5AA407113592D787369AE107E554D0377179D7BB566C9`).
+  4. **Residual risk**: Permanent worktree creation UI flow and live user-profile installer upgrade/uninstall flows were not manually clicked through end-to-end; Web Gateway was validated via zero-warning `assetPatches` scan across all official webview chunks and automated test suites rather than manual browser click-through.
+
 ## 2026-12-03
 
 ### 中文

@@ -14,6 +14,11 @@
 > Remote Connections 的 `1042620455`/`4114442250` 也重新纳入共享契约；
 > 设置入口可见，但配对、鉴权和网络失败仍保持官方语义。
 >
+> 2026-12-06 兼容更新：`26.1201.5006.0` 上游将「设置 → 导入」的正向 gate `3278809559` 毕业移除，
+> `use-visible-settings-sections` 中 `case "import"` 现仅检查 `!statsigLoading && !killSwitch`
+> （反向 kill-switch `2373428540`）。包验证器兼容该毕业形态，同时强校验 `2373428540` 留在
+> `DESKTOP_GATE_DENYLIST` 且若未来重新引入正向 gate 仍会 fail closed。
+>
 > 2026-08-15 兼容更新：Store `26.810.7004.0` 扩展了 renderer 动态工具的
 > `deferLoading` 条件，并在调用执行权声明前加入线程归属、实时委派和客户端协调守卫。
 > `node_repl.js` 补丁继续属于无法下沉到 Gateway 的 renderer 动态工具边界；当前实现

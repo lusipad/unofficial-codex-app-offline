@@ -405,11 +405,11 @@ function patchWorktreeHeadRefResolver(content, patchMarker) {
   }
 
   // 26.825 added an upstream HEAD/@ fast path before the existing local and
-  // remote branch resolution; 26.1111 added a non-string branch guard before HEAD/@.
-  // Match the complete stable prefix and the beginning of that resolver, while
-  // leaving minified helper names variable.
+  // remote branch resolution; 26.1111 added a non-string branch guard before HEAD/@;
+  // 26.1201 passes "full" to the upstream-ref lookup and compares against the full
+  // ref directly. Match the complete stable prefix and beginning of that resolver.
   const resolverRe =
-    /async function (?<resolver>[A-Za-z_$][\w$]*)\((?<repository>[A-Za-z_$][\w$]*),(?<branch>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{(?=(?:var [A-Za-z_$][\w$]*;)?(?:if\((?:typeof \k<branch>!==?[`"]string[`"]|[`"]string[`"]!==?typeof \k<branch>)\)\{let [A-Za-z_$][\w$]*=await [A-Za-z_$][\w$]*\(\k<repository>\);return (?:null!=[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*!=null)\?\{ref:await [A-Za-z_$][\w$]*\([^)]*\)\}:\(await [A-Za-z_$][\w$]*\(\k<repository>\)\)\.length>0\?null:\k<resolver>\(\k<repository>,\k<branch>\.fetchRemoteDefault,\k<signal>\)\})?if\((?:\k<branch>===(?:`HEAD`|"HEAD")\|\|\k<branch>===(?:`@`|"@")|(?:"HEAD"|`HEAD`)===\k<branch>\|\|(?:"@"|`@`)===\k<branch>)\)return await [A-Za-z_$][\w$]*\(\k<repository>,`\$\{\k<branch>\}\^\{commit\}`,(?:\k<signal>|arguments\[2\])\)==null\?null:\{ref:\k<branch>\};let [\s\S]{0,120}?=await [A-Za-z_$][\w$]*\(\k<repository>,\k<branch>,\k<signal>\);if\((?:null!=[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*!=null)\)\{let [A-Za-z_$][\w$]*=`refs\/remotes\/\$\{[A-Za-z_$][\w$]*\}`)/g;
+    /async function (?<resolver>[A-Za-z_$][\w$]*)\((?<repository>[A-Za-z_$][\w$]*),(?<branch>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{(?=(?:var [A-Za-z_$][\w$]*;)?(?:if\((?:typeof \k<branch>!==?[`"]string[`"]|[`"]string[`"]!==?typeof \k<branch>)\)\{let [A-Za-z_$][\w$]*=await [A-Za-z_$][\w$]*\(\k<repository>\);return (?:null!=[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*!=null)\?\{ref:await [A-Za-z_$][\w$]*\([^)]*\)\}:\(await [A-Za-z_$][\w$]*\(\k<repository>\)\)\.length>0\?null:\k<resolver>\(\k<repository>,\k<branch>\.fetchRemoteDefault,\k<signal>\)\})?if\((?:\k<branch>===(?:`HEAD`|"HEAD")\|\|\k<branch>===(?:`@`|"@")|(?:"HEAD"|`HEAD`)===\k<branch>\|\|(?:"@"|`@`)===\k<branch>)\)return await [A-Za-z_$][\w$]*\(\k<repository>,`\$\{\k<branch>\}\^\{commit\}`,(?:\k<signal>|arguments\[2\])\)==null\?null:\{ref:\k<branch>\};let [\s\S]{0,120}?=await [A-Za-z_$][\w$]*\(\k<repository>,\k<branch>,\k<signal>(?:,[`"]full[`"])?\);if\((?:null!=[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*!=null)\)\{(?:let [A-Za-z_$][\w$]*=`refs\/remotes\/\$\{[A-Za-z_$][\w$]*\}`|let [A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\?\?\k<branch>,[A-Za-z_$][\w$]*=await [A-Za-z_$][\w$]*\(\k<repository>,[A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*,\k<signal>\);return\{ref:[A-Za-z_$][\w$]*\?\.state===[`"]right-ahead[`"]\?[A-Za-z_$][\w$]*:[A-Za-z_$][\w$]*\}\}))/g;
   let count = 0;
   const next = content.replace(resolverRe, (...args) => {
     const match = args[0];
@@ -2440,8 +2440,10 @@ try {
   // 26.908 moved the app-namespace description into a shared binding and
   // builds the function tools from a destructured `tools` parameter, so the
   // collection is an identifier rather than an inline array literal.
+  // 26.1201 removed the `supportsNamespaces` fallback and returns the top-level
+  // namespace array unconditionally using `eagerToolNames`/`deferredToolNames`.
   const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE =
-    /(?<collection>[A-Za-z_$][\w$]*)\.map\((?<item>[A-Za-z_$][\w$]*)=>\(\{type:[`"]function[`"],\.\.\.\k<item>,\.\.\.(?<deferLoadingGuard>(?<supportsNamespaces>[A-Za-z_$][\w$]*)&&[^?]+)\?\{deferLoading:!0\}:\{\}\}\)\);return \k<supportsNamespaces>\?\[\{type:[`"]namespace[`"],name:(?<appNamespace>[A-Za-z_$][\w$.]*),description:(?<appDescription>[A-Za-z_$][\w$.]*),tools:(?<functionTools>[A-Za-z_$][\w$]*)\},\.\.\.(?<namespaceGroups>[A-Za-z_$][\w$]*)\]:(?<fallbackTools>[A-Za-z_$][\w$]*)/;
+    /(?<collection>[A-Za-z_$][\w$]*)\.map\((?<item>[A-Za-z_$][\w$]*)=>\(\{type:[`"]function[`"],\.\.\.\k<item>,\.\.\.(?<deferLoadingGuard>(?<supportsNamespaces>[A-Za-z_$][\w$]*)&&[^?]+|![A-Za-z_$][\w$]*\.has\(\k<item>\.name\)\|\|[A-Za-z_$][\w$]*\.includes\(\k<item>\.name\))\?\{deferLoading:!0\}:\{\}\}\)\);return(?:\s+\k<supportsNamespaces>\?|\s*(?!\k<supportsNamespaces>\?))\[\{type:[`"]namespace[`"],name:(?<appNamespace>[A-Za-z_$][\w$.]*),description:(?<appDescription>[A-Za-z_$][\w$.]*),tools:(?<functionTools>[A-Za-z_$][\w$]*)\},\.\.\.(?<namespaceGroups>[A-Za-z_$][\w$]*)\](?::(?<fallbackTools>[A-Za-z_$][\w$]*))?(?:$|(?=[};]))/;
   // 26.924 destructures the handler options inside the body and no longer
   // receives a queryClient.
   // 26.928 always destructures `transport` and lets the mcp `codex_app`
@@ -2560,13 +2562,19 @@ try {
       namespaceGroups,
       fallbackTools,
     } = args.at(-1);
+    if (Boolean(supportsNamespaces) !== Boolean(fallbackTools)) {
+      return args[0];
+    }
+    const namespaceArray =
+      `[{type:\`namespace\`,name:${appNamespace},` +
+      `description:${appDescription},tools:${functionTools}},` +
+      `...${namespaceGroups},${COMPUTER_USE_NODE_REPL_NAMESPACE_GROUP_SPEC}]`;
     return (
       `${collection}.map(${item}=>({type:\`function\`,...${item},` +
       `...${deferLoadingGuard}?{deferLoading:!0}:{}}));` +
-      `return ${supportsNamespaces}?[{type:\`namespace\`,name:${appNamespace},` +
-      `description:${appDescription},tools:${functionTools}},` +
-      `...${namespaceGroups},${COMPUTER_USE_NODE_REPL_NAMESPACE_GROUP_SPEC}]` +
-      `:${fallbackTools}.concat([${COMPUTER_USE_NODE_REPL_NAMESPACE_TOOL_SPEC}])` +
+      (supportsNamespaces
+        ? `return ${supportsNamespaces}?${namespaceArray}:${fallbackTools}.concat([${COMPUTER_USE_NODE_REPL_NAMESPACE_TOOL_SPEC}])`
+        : `return${namespaceArray}`) +
       COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER
     );
   }

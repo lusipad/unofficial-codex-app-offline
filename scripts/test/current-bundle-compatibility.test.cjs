@@ -1185,6 +1185,87 @@ test("26.908 dynamic tools keep node_repl at the top-level namespace boundary", 
   assert.match(patched, /:a\.concat\(\[\{type:`function`,name:`js`/);
 });
 
+test("26.1201 dynamic tools expose node_repl in unconditional namespace return and pass verifier top-level check", () => {
+  const dynamicToolsBlock = sourceSlice(
+    "  const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_SPEC =",
+    "\n  function patchComputerUseNodeReplDynamicToolCall(",
+  );
+  const patchComputerUseNodeReplDynamicTools = Function(
+    "COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER",
+    `"use strict";\n${dynamicToolsBlock}\nreturn patchComputerUseNodeReplDynamicTools;`,
+  )("/*codex-offline:computer-use-node-repl-dynamic-tool*/");
+
+  const verifierBlock = verifierSourceSlice(
+    "  computerUseNodeReplDynamicToolPatched ||=",
+    "\n  computerUseNodeReplDynamicToolCallPatched ||=",
+  );
+  const evaluateVerifier = Function(
+    "content",
+    `"use strict";
+     const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER = "/*codex-offline:computer-use-node-repl-dynamic-tool*/";
+     let computerUseNodeReplDynamicToolPatched = false;
+     let computerUseNodeReplNamespaceGroupSeen = false;
+     let computerUseNodeReplNamespaceGroupTopLevel = false;
+     ${verifierBlock}
+     return {
+       computerUseNodeReplDynamicToolPatched,
+       computerUseNodeReplNamespaceGroupSeen,
+       computerUseNodeReplNamespaceGroupTopLevel,
+     };`,
+  );
+
+  const fixture1201 =
+    'Nz:function({tools:e,eagerToolNames:t,deferredToolNames:n,additionalNamespaces:i}){' +
+    'let a=e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}));' +
+    'return[{type:"namespace",name:s,description:r.l2,tools:a},...i]},PD:s';
+
+  const patched = patchComputerUseNodeReplDynamicTools(fixture1201);
+  assert.equal(patched.patched, true);
+  assert.equal(patched.alreadyCorrect, false);
+  assert.ok(patched.content.includes("/*codex-offline:computer-use-node-repl-dynamic-tool*/"));
+
+  const mod = Function("r", "s", `"use strict";return({${patched.content}});`)(
+    { l2: "Tools provided by the Codex app." },
+    "codex_app",
+  );
+  const built = mod.Nz({
+    tools: [{ name: "sample_tool" }],
+    eagerToolNames: new Set(["sample_tool"]),
+    deferredToolNames: [],
+    additionalNamespaces: [{ type: "namespace", name: "plugin_ns", description: "p", tools: [] }],
+  });
+  assert.deepEqual(
+    built.map((entry) => entry.name),
+    ["codex_app", "plugin_ns", "node_repl"],
+  );
+  assert.equal(built[0].tools[0].deferLoading, undefined);
+  assert.equal(built[2].type, "namespace");
+  assert.equal(built[2].tools[0].name, "js");
+
+  const secondPass = patchComputerUseNodeReplDynamicTools(patched.content);
+  assert.equal(secondPass.alreadyCorrect, true);
+  assert.equal(secondPass.patched, false);
+
+  const verified = evaluateVerifier(patched.content);
+  assert.equal(verified.computerUseNodeReplDynamicToolPatched, true);
+  assert.equal(verified.computerUseNodeReplNamespaceGroupSeen, true);
+  assert.equal(verified.computerUseNodeReplNamespaceGroupTopLevel, true);
+
+  const nestedBroken =
+    'return[{type:`namespace`,name:s,description:r.l2,tools:[...a,{type:`namespace`,name:`node_repl`,' +
+    'description:`Node REPL tools for Computer Use.`,tools:[{type:`function`,name:`js`,description:`persistent Node REPL`}]}]},...i]' +
+    '/*codex-offline:computer-use-node-repl-dynamic-tool*/';
+  const nestedVerified = evaluateVerifier(nestedBroken);
+  assert.equal(nestedVerified.computerUseNodeReplNamespaceGroupSeen, true);
+  assert.equal(nestedVerified.computerUseNodeReplNamespaceGroupTopLevel, false);
+
+  const drifted =
+    'Nz:function({tools:e,eagerToolNames:t,deferredToolNames:n,additionalNamespaces:i,mode:m}){' +
+    'let a=e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}));' +
+    'return m?[{type:"namespace",name:s,description:r.l2,tools:a},...i]:[]}';
+  assert.equal(patchComputerUseNodeReplDynamicTools(drifted).patched, false);
+});
+
 test("26.825 worktree resolver rejects the retired pre-HEAD shape", () => {
   const patchSource = sourceSlice(
     "function patchWorktreeHeadRefResolver(content, patchMarker) {",
@@ -1278,6 +1359,29 @@ test("26.825 worktree resolver keeps the upstream HEAD fast-path explicit", () =
   assert.equal(secondPass1111.alreadyCorrect, true);
   assert.equal(secondPass1111.patched, false);
   assert.equal(secondPass1111.content, patched1111.content);
+
+  // 26.1201 bundle passes "full" to upstream-ref lookup and compares against the returned full ref directly
+  const fixture1201 =
+    'async function sd(e,t,r){var n;if("string"!=typeof t){let n=await si(e);return null!=n?{ref:await sc(e,n.remote,n.branch,r)}:(await sr(e)).length>0?null:sd(e,t.fetchRemoteDefault,r)}' +
+    'if("HEAD"===t||"@"===t)return await so(e,`${t}^{commit}`,r)==null?null:{ref:t};' +
+    'let i=(n=t).startsWith("refs/heads/")?n:n.startsWith("refs/")?null:su(n),s=await sl(e,t,r,"full");' +
+    'if(null!=s){let n=i??t,a=await ss(e,n,s,r);return{ref:a?.state==="right-ahead"?s:n}}}';
+  const patched1201 = patchWorktreeHeadRefResolver(fixture1201, marker);
+  assert.equal(patched1201.patched, true);
+  assert.equal(patched1201.count, 1);
+  assert.match(
+    patched1201.content,
+    /async function sd\(e,t,r\)\{if\(t===`HEAD`\)return\{ref:`HEAD`\}\/\*codex-offline:worktree-head-ref\*\/;var n;if\("string"!=typeof t\)/,
+  );
+  const secondPass1201 = patchWorktreeHeadRefResolver(patched1201.content, marker);
+  assert.equal(secondPass1201.alreadyCorrect, true);
+  assert.equal(secondPass1201.patched, false);
+  assert.equal(secondPass1201.content, patched1201.content);
+
+  const unknown1201 =
+    'async function sd(e,t,r){var n;if("HEAD"===t||"@"===t)return await so(e,`${t}^{commit}`,r)==null?null:{ref:t};' +
+    'let i=(n=t).startsWith("refs/heads/")?n:null,s=await sl(e,t,r,"full");if(null!=s)return{ref:s}}';
+  assert.equal(patchWorktreeHeadRefResolver(unknown1201, marker).patched, false);
 
   const unknown = patchWorktreeHeadRefResolver(unknownFixture, marker);
   assert.equal(unknown.patched, false);

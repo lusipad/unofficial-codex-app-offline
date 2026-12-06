@@ -1393,6 +1393,7 @@ const DESKTOP_BROWSER_USE_AVAILABILITY_MARKERS = capabilityContract.DESKTOP_BROW
 const DESKTOP_BROWSER_USE_CAPABILITY_KEYS = capabilityContract.DESKTOP_BROWSER_USE_CAPABILITY_KEYS || [];
 const REQUIRED_STATSIG_FEATURE_MARKERS = capabilityContract.REQUIRED_STATSIG_FEATURE_MARKERS || [];
 const STATSIG_DEFAULT_FEATURE_OVERRIDES = capabilityContract.STATSIG_DEFAULT_FEATURE_OVERRIDES || {};
+const DESKTOP_GATE_DENYLIST = capabilityContract.DESKTOP_GATE_DENYLIST || [];
 // Resolve a patch record from the contract. The contract decides how a patch
 // is asserted and what a miss costs; this file no longer hardcodes either.
 const degradedPatchWarnings = [];
@@ -1654,33 +1655,69 @@ const effectiveImportSettingsGateEntries = importSettingsGateEntries.length > 0
       const content = readArchiveEntryText(entry);
       return content.includes('3278809559');
     });
+let importSettingsGraduatedVisibilitySeen = false;
+const importSettingsKillSwitchIds = new Set();
 if (importSettingsGateEntries.length === 0 && effectiveImportSettingsGateEntries.length === 0) {
+  for (const entry of entries) {
+    if (!/(^|\/)webview\/assets\/(?:async\/)?[^/]+\.js$/.test(entry)) continue;
+    const stat = statArchiveEntry(entry);
+    if (stat.size < 100000) continue;
+    const content = readArchiveEntryText(entry);
+    if (/case[`"]import[`"]:return\{visible:![A-Za-z_$][\w$]*&&![A-Za-z_$][\w$]*,pending:[A-Za-z_$][\w$]*\}/.test(content)) {
+      importSettingsGraduatedVisibilitySeen = true;
+    }
+    let statusAnchor = content.indexOf('external-agent-import-status');
+    while (statusAnchor >= 0) {
+      const neighborhood = content.slice(statusAnchor, statusAnchor + 600);
+      for (const match of neighborhood.matchAll(/null==[A-Za-z_$][\w$]*\.get\([A-Za-z_$][\w$]*\)&&[A-Za-z_$][\w$]*\.set\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\.checkGate\([`"'](\d+)[`"']\)\)/g)) {
+        importSettingsKillSwitchIds.add(match[1]);
+      }
+      statusAnchor = content.indexOf('external-agent-import-status', statusAnchor + 28);
+    }
+  }
+}
+if (
+  importSettingsGateEntries.length === 0 &&
+  effectiveImportSettingsGateEntries.length === 0 &&
+  (!importSettingsGraduatedVisibilitySeen || importSettingsKillSwitchIds.size === 0)
+) {
   throw new Error('Current import settings gate chunk was not found in app.asar.');
 }
-const currentImportSettingsGateIds = new Set();
-for (const entry of effectiveImportSettingsGateEntries) {
-  const content = readArchiveEntryText(entry);
-  for (const match of content.matchAll(/`(\d+)`/g)) {
-    if (entry.includes('import-settings-gate-')) {
+if (effectiveImportSettingsGateEntries.length > 0) {
+  const currentImportSettingsGateIds = new Set();
+  for (const entry of effectiveImportSettingsGateEntries) {
+    const content = readArchiveEntryText(entry);
+    for (const match of content.matchAll(/`(\d+)`/g)) {
+      if (entry.includes('import-settings-gate-')) {
+        currentImportSettingsGateIds.add(match[1]);
+      }
+    }
+    for (const match of content.matchAll(/[`"](3278809559)[`"]/g)) {
       currentImportSettingsGateIds.add(match[1]);
     }
   }
-  for (const match of content.matchAll(/[`"](3278809559)[`"]/g)) {
-    currentImportSettingsGateIds.add(match[1]);
+  if (currentImportSettingsGateIds.size === 0) {
+    throw new Error('Import settings gate chunk exists but its gate id could not be resolved.');
   }
-}
-if (currentImportSettingsGateIds.size === 0) {
-  throw new Error('Import settings gate chunk exists but its gate id could not be resolved.');
-}
-for (const gateId of currentImportSettingsGateIds) {
-  if (STATSIG_DEFAULT_FEATURE_OVERRIDES[gateId] !== true) {
-    throw new Error(`Current import settings gate is not enabled by the capability contract: ${gateId}`);
+  for (const gateId of currentImportSettingsGateIds) {
+    if (STATSIG_DEFAULT_FEATURE_OVERRIDES[gateId] !== true) {
+      throw new Error(`Current import settings gate is not enabled by the capability contract: ${gateId}`);
+    }
+    if (!DESKTOP_ASAR_KNOWN_GATE_IDS.includes(gateId)) {
+      throw new Error(`Current import settings gate is missing from the ASAR gate list: ${gateId}`);
+    }
+    if (!REQUIRED_STATSIG_FEATURE_MARKERS.includes(gateId)) {
+      throw new Error(`Current import settings gate is not required during package verification: ${gateId}`);
+    }
   }
-  if (!DESKTOP_ASAR_KNOWN_GATE_IDS.includes(gateId)) {
-    throw new Error(`Current import settings gate is missing from the ASAR gate list: ${gateId}`);
-  }
-  if (!REQUIRED_STATSIG_FEATURE_MARKERS.includes(gateId)) {
-    throw new Error(`Current import settings gate is not required during package verification: ${gateId}`);
+} else {
+  for (const killSwitchId of importSettingsKillSwitchIds) {
+    if (!DESKTOP_GATE_DENYLIST.includes(killSwitchId)) {
+      throw new Error(`Current import settings kill-switch gate is missing from DESKTOP_GATE_DENYLIST: ${killSwitchId}`);
+    }
+    if (STATSIG_DEFAULT_FEATURE_OVERRIDES[killSwitchId] === true) {
+      throw new Error(`Current import settings kill-switch gate must not be forced true: ${killSwitchId}`);
+    }
   }
 }
 
@@ -1936,7 +1973,7 @@ for (const entry of javaScriptEntries) {
   computerUseNodeReplNamespaceGroupSeen ||=
     content.includes('type:`namespace`,name:`node_repl`');
   computerUseNodeReplNamespaceGroupTopLevel ||=
-    /\{type:`namespace`,name:`node_repl`,description:`Node REPL tools for Computer Use\.`,tools:\[\{type:`function`,name:`js`[\s\S]{0,900}?\}\]\}\]:[A-Za-z_$][\w$]*\.concat\(\[\{type:`function`,name:`js`/.test(content);
+    /return(?:\s+[A-Za-z_$][\w$]*\?|\s*)\[\{type:`namespace`,name:[A-Za-z_$][\w$.]*,description:[A-Za-z_$][\w$.]*,tools:[A-Za-z_$][\w$]*\},\.\.\.[A-Za-z_$][\w$]*,\{type:`namespace`,name:`node_repl`,description:`Node REPL tools for Computer Use\.`,tools:\[\{type:`function`,name:`js`[\s\S]{0,900}?\}\]\}\](?::[A-Za-z_$][\w$]*\.concat\(\[\{type:`function`,name:`js`|\/\*codex-offline:computer-use-node-repl-dynamic-tool\*\/)/.test(content);
   computerUseNodeReplDynamicToolCallPatched ||=
     content.includes(COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_PATCH_MARKER) &&
     hasComputerUseNodeReplDynamicToolCallBridge(content) &&

@@ -25,7 +25,8 @@
     "gateways",
     "connections",
     "git-settings",
-    "local-environments"
+    "local-environments",
+    "accessibility"
   ],
   "expectHidden": [
     "billing",
@@ -150,6 +151,10 @@
     "rosalind": {
       "label": "Rosalind",
       "reason": "OpenAI 云端科学研究助手，离线未安装对应插件"
+    },
+    "native-companion": {
+      "label": "原生伴侣应用",
+      "reason": "上游当前对所有用户隐藏"
     }
   }
 }

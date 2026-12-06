@@ -2,7 +2,7 @@
 
 <!-- 由 scripts/offline-feature-probe.mjs --promote 生成，请勿手工编辑；不可见原因在 scripts/offline-feature-expectations.json 中维护。 -->
 
-本清单在 **26.1123.12889.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
+本清单在 **26.1201.5006.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
 
 - ✅ 离线可用：设置中可见。
 - — 离线不可见：「说明」列给出原因。
@@ -36,12 +36,14 @@
 | --- | --- | --- |
 | 常规 (`general-settings`) | ✅ |  |
 | 外观 (`appearance`) | ✅ |  |
+| 辅助功能 (`accessibility`) | ✅ |  |
 | 通知 (`notifications`) | ✅ |  |
 | 语音 (`voice`) | ✅ |  |
 | 配置 (`agent`) | ✅ |  |
 | 个性化 (`personalization`) | ✅ |  |
 | 迷你界面和智能伙伴 (`pets`) | ✅ |  |
 | 键盘快捷键 (`keyboard-shortcuts`) | ✅ |  |
+| 原生伴侣应用 (`native-companion`) | — | 上游当前对所有用户隐藏 |
 | 调试 (`debug`) | — | 内部调试页，离线包刻意保持关闭 |
 
 ## 数据与隐私
