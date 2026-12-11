@@ -16,17 +16,22 @@ const {
 
 const OPENAI_CATALOG_URL =
   "https://raw.githubusercontent.com/openai/codex/rust-v{version}/codex-rs/models-manager/models.json";
-const OPENAI_LATEST_CATALOG_URL =
-  "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
+// The latest catalog is read from a pinned `main` commit (resolved per build
+// and recorded in the result) so a build is reproducible from its metadata.
+const OPENAI_REPO_URL = "https://github.com/openai/codex";
+const OPENAI_COMMIT_CATALOG_URL =
+  "https://raw.githubusercontent.com/openai/codex/{commit}/codex-rs/models-manager/models.json";
 const DEEPSEEK_SETUP_URL =
   "https://cdn.deepseek.com/api-docs/codex-deepseek-setup-en.ps1";
 const ASTRA_CATALOG_SHA256 =
   "d1d24c2cbcf0c5d489b27eb622d6487a4731dc6909cd9af30e9321f7b8a51f54";
-const GPT_62_CATALOG_SHA256 = Object.freeze({
-  "gpt-6.2-sol": "0e852b322bbc3cf893cfda6b685558697459aa7c5fd0be6956c5a5725378ab13",
-  "gpt-6.2-astra": "998d0038c1160ba02062d7636f812d5b78439b5b50a6ce5e9657cefbfe3990b9",
-});
-const GPT_62_SLUGS = Object.keys(GPT_62_CATALOG_SHA256);
+// The versioned rust-v<cli> catalog stays the source of truth for every model
+// it contains. Models that only exist on `main` are backfilled when they are
+// listed, API-supported and declare a minimal_client_version the bundled CLI
+// satisfies, so new models (GPT-6.3-Astra landed after rust-v0.177.1) ship
+// without a code change. These slugs must be present after the merge either
+// way, so a model can never silently drop out of the published catalog.
+const REQUIRED_LATEST_SLUGS = Object.freeze(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"]);
 const DEEPSEEK_CATALOG_SHA256 =
   "b97bf97e8226dee76bcfc9dcc503e11ef96cd2ca56371acd30f1f54c2f0396bb";
 
@@ -45,6 +50,7 @@ const GPT_6_UPSTREAM_MULTI_AGENT_VERSIONS = Object.freeze({
 });
 const CUSTOM_PROVIDER_MODEL_VERSIONS = Object.freeze({
   [ASTRA_MODEL_SLUG]: "v2",
+  "gpt-6.3-astra": "v2",
   "gpt-6.2-sol": "v2",
   "gpt-6.2-astra": "v2",
   ...GPT_56_UPSTREAM_MULTI_AGENT_VERSIONS,
@@ -78,8 +84,8 @@ const OPENAI_CUSTOM_PROVIDER_PATCH = Object.freeze({
 function usage() {
   return [
     "Usage:",
-    "  node scripts/build-api-model-catalog.mjs --codex-binary <path> --output <path>",
-    "  node scripts/build-api-model-catalog.mjs --codex-version <version> --output <path>",
+    "  node scripts/build-api-model-catalog.mjs --codex-binary <path> --output <path> [--latest-commit <sha>]",
+    "  node scripts/build-api-model-catalog.mjs --codex-version <version> --output <path> [--latest-commit <sha>]",
   ].join("\n");
 }
 
@@ -87,7 +93,7 @@ function parseArgs(argv) {
   const values = {};
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
-    if (!["--codex-binary", "--codex-version", "--output"].includes(key)) {
+    if (!["--codex-binary", "--codex-version", "--output", "--latest-commit"].includes(key)) {
       throw new Error(`Unknown argument: ${key}\n${usage()}`);
     }
     const value = argv[index + 1];
@@ -203,7 +209,41 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-export function mergeModelCatalogs(openAiCatalog, deepSeekCatalog, astraModel = null, reviewed62Models = []) {
+function parseNumericVersion(value) {
+  const raw = String(value).trim().replace(/^v/, "");
+  const [base, prerelease = ""] = raw.split("-", 2);
+  if (!/^\d+(?:\.\d+)*$/.test(base)) return null;
+  return { parts: base.split(".").map((part) => Number.parseInt(part, 10)), prerelease };
+}
+
+function compareVersions(left, right) {
+  const a = parseNumericVersion(left);
+  const b = parseNumericVersion(right);
+  if (!a || !b) return null;
+  for (let index = 0; index < Math.max(a.parts.length, b.parts.length); index += 1) {
+    const diff = (a.parts[index] ?? 0) - (b.parts[index] ?? 0);
+    if (diff !== 0) return Math.sign(diff);
+  }
+  if (a.prerelease === b.prerelease) return 0;
+  if (!a.prerelease) return 1;
+  if (!b.prerelease) return -1;
+  return a.prerelease < b.prerelease ? -1 : 1;
+}
+
+export function isBackfillableLatestModel(model, codexVersion) {
+  if (model?.visibility !== "list" || model.supported_in_api !== true) return false;
+  if (model.minimal_client_version == null || codexVersion == null) return true;
+  const cmp = compareVersions(model.minimal_client_version, codexVersion);
+  return cmp !== null && cmp <= 0;
+}
+
+export function mergeModelCatalogs(
+  openAiCatalog,
+  deepSeekCatalog,
+  astraModel = null,
+  latestModels = [],
+  { codexVersion = null } = {},
+) {
   validateCatalog(openAiCatalog, "OpenAI model catalog");
   validateCatalog(deepSeekCatalog, "DeepSeek model catalog");
 
@@ -232,25 +272,29 @@ export function mergeModelCatalogs(openAiCatalog, deepSeekCatalog, astraModel = 
     }
   }
 
-  const added62Models = [];
-  for (const slug of GPT_62_SLUGS) {
-    let model = modelsBySlug.get(slug);
+  const addedLatestModels = [];
+  for (const candidate of latestModels) {
+    if (modelsBySlug.has(candidate.slug) || !isBackfillableLatestModel(candidate, codexVersion)) {
+      continue;
+    }
+    const model = clone(candidate);
+    addedLatestModels.push(model);
+    modelsBySlug.set(model.slug, model);
+  }
+  merged.models.unshift(...addedLatestModels);
+
+  for (const slug of REQUIRED_LATEST_SLUGS) {
+    const model = modelsBySlug.get(slug);
     if (!model) {
-      model = reviewed62Models.find((entry) => entry.slug === slug);
-      if (!model) {
-        throw new Error(`OpenAI model catalog is missing required model: ${slug}`);
-      }
-      model = clone(model);
-      added62Models.push(model);
-      modelsBySlug.set(slug, model);
+      throw new Error(`OpenAI model catalog is missing required model: ${slug}`);
     }
     if (model.visibility !== "list" || model.supported_in_api !== true) {
       throw new Error(`${slug} must be visible and supported in the API`);
     }
   }
-  merged.models.unshift(...added62Models);
 
-  for (const slug of [ASTRA_MODEL_SLUG, ...GPT_62_SLUGS, ...GPT_56_SLUGS, ...GPT_6_SLUGS]) {
+  const strictlyPatchedSlugs = [ASTRA_MODEL_SLUG, ...REQUIRED_LATEST_SLUGS, ...GPT_56_SLUGS, ...GPT_6_SLUGS];
+  for (const slug of strictlyPatchedSlugs) {
     const model = modelsBySlug.get(slug);
     if (!model) {
       throw new Error(`OpenAI model catalog is missing required model: ${slug}`);
@@ -264,6 +308,27 @@ export function mergeModelCatalogs(openAiCatalog, deepSeekCatalog, astraModel = 
       model.use_responses_lite !== true
     ) {
       throw new Error(`${slug} compatibility fields changed upstream; review the temporary patch`);
+    }
+    Object.assign(model, OPENAI_CUSTOM_PROVIDER_PATCH);
+  }
+  // Backfilled models outside the strictly reviewed list get the same
+  // custom-provider workaround when they use the Codex-backend-only shape;
+  // any other tool shape is new and stops the build for review.
+  for (const model of addedLatestModels) {
+    if (strictlyPatchedSlugs.includes(model.slug)) continue;
+    if (
+      model.tool_mode == null &&
+      model.multi_agent_version == null &&
+      model.use_responses_lite !== true
+    ) {
+      continue;
+    }
+    if (
+      model.tool_mode !== "code_mode_only" ||
+      typeof model.multi_agent_version !== "string" ||
+      model.use_responses_lite !== true
+    ) {
+      throw new Error(`${model.slug} uses an unreviewed tool shape; review before backfilling it`);
     }
     Object.assign(model, OPENAI_CUSTOM_PROVIDER_PATCH);
   }
@@ -312,55 +377,59 @@ export function mergeModelCatalogs(openAiCatalog, deepSeekCatalog, astraModel = 
   return merged;
 }
 
-export async function buildApiModelCatalog({ codexVersion, outputPath }) {
+async function resolveOpenAiMainCommit() {
+  const { stdout } = await execFileAsync(
+    "git",
+    ["ls-remote", OPENAI_REPO_URL, "refs/heads/main"],
+    { encoding: "utf8", timeout: 60_000, windowsHide: true },
+  );
+  const commit = stdout.trim().split(/\s+/)[0];
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) {
+    throw new Error(`Could not resolve ${OPENAI_REPO_URL} main commit: ${stdout.trim()}`);
+  }
+  return commit;
+}
+
+export async function buildApiModelCatalog({
+  codexVersion,
+  outputPath,
+  latestCommit = null,
+  resolveLatestCommit = resolveOpenAiMainCommit,
+}) {
   const version = normalizeVersion(codexVersion);
   const openAiUrl = OPENAI_CATALOG_URL.replace("{version}", version);
-  const [openAiText, deepSeekSetupScript] = await Promise.all([
+  const resolvedLatestCommit = latestCommit ?? (await resolveLatestCommit());
+  if (!/^[0-9a-f]{40}$/i.test(resolvedLatestCommit ?? "")) {
+    throw new Error(`Invalid OpenAI catalog commit: ${resolvedLatestCommit}`);
+  }
+  const latestUrl = OPENAI_COMMIT_CATALOG_URL.replace("{commit}", resolvedLatestCommit);
+  const [openAiText, latestText, deepSeekSetupScript] = await Promise.all([
     fetchText(openAiUrl, "OpenAI model catalog"),
+    fetchText(latestUrl, "Latest OpenAI model catalog"),
     fetchText(DEEPSEEK_SETUP_URL, "DeepSeek setup script"),
   ]);
 
   const openAiCatalog = parseCatalog(openAiText, "OpenAI model catalog");
+  const latestOpenAiCatalog = parseCatalog(latestText, "Latest OpenAI model catalog");
   const deepSeekCatalog = extractDeepSeekCatalog(deepSeekSetupScript);
   let astraModel = openAiCatalog.models.find(
     (model) => model.slug === ASTRA_MODEL_SLUG,
   );
   let astraHash = null;
-  const missing62Slugs = GPT_62_SLUGS.filter(
-    (slug) => !openAiCatalog.models.some((model) => model.slug === slug),
-  );
-  const reviewed62Models = [];
-  if (!astraModel || missing62Slugs.length > 0) {
-    const latestOpenAiCatalog = parseCatalog(
-      await fetchText(OPENAI_LATEST_CATALOG_URL, "Latest OpenAI model catalog"),
-      "Latest OpenAI model catalog",
+  if (!astraModel) {
+    astraModel = latestOpenAiCatalog.models.find(
+      (model) => model.slug === ASTRA_MODEL_SLUG,
     );
     if (!astraModel) {
-      astraModel = latestOpenAiCatalog.models.find(
-        (model) => model.slug === ASTRA_MODEL_SLUG,
+      throw new Error(
+        `Latest OpenAI model catalog is missing required model: ${ASTRA_MODEL_SLUG}`,
       );
-      if (!astraModel) {
-        throw new Error(
-          `Latest OpenAI model catalog is missing required model: ${ASTRA_MODEL_SLUG}`,
-        );
-      }
-      astraHash = catalogSha256({ models: [astraModel] });
-      if (astraHash !== ASTRA_CATALOG_SHA256) {
-        throw new Error(
-          `OpenAI Astra model changed (${astraHash}); review it and update the pinned hash`,
-        );
-      }
     }
-    for (const slug of missing62Slugs) {
-      const model = latestOpenAiCatalog.models.find((entry) => entry.slug === slug);
-      if (!model) {
-        throw new Error(`Latest OpenAI model catalog is missing required model: ${slug}`);
-      }
-      const hash = catalogSha256({ models: [model] });
-      if (hash !== GPT_62_CATALOG_SHA256[slug]) {
-        throw new Error(`OpenAI ${slug} model changed (${hash}); review it and update the pinned hash`);
-      }
-      reviewed62Models.push(model);
+    astraHash = catalogSha256({ models: [astraModel] });
+    if (astraHash !== ASTRA_CATALOG_SHA256) {
+      throw new Error(
+        `OpenAI Astra model changed (${astraHash}); review it and update the pinned hash`,
+      );
     }
   }
   const deepSeekHash = catalogSha256(deepSeekCatalog);
@@ -370,7 +439,22 @@ export async function buildApiModelCatalog({ codexVersion, outputPath }) {
     );
   }
 
-  const merged = mergeModelCatalogs(openAiCatalog, deepSeekCatalog, astraModel, reviewed62Models);
+  const versionedSlugs = new Set(openAiCatalog.models.map((model) => model.slug));
+  const merged = mergeModelCatalogs(
+    openAiCatalog,
+    deepSeekCatalog,
+    astraModel,
+    latestOpenAiCatalog.models,
+    { codexVersion: version },
+  );
+  const backfilledSlugs = merged.models
+    .map((model) => model.slug)
+    .filter((slug) =>
+      !versionedSlugs.has(slug) &&
+      latestOpenAiCatalog.models.some((model) => model.slug === slug));
+  const skippedLatestSlugs = latestOpenAiCatalog.models
+    .map((model) => model.slug)
+    .filter((slug) => !versionedSlugs.has(slug) && !backfilledSlugs.includes(slug));
   const resolvedOutput = path.resolve(outputPath);
   await mkdir(path.dirname(resolvedOutput), { recursive: true });
   await writeFile(resolvedOutput, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
@@ -378,10 +462,14 @@ export async function buildApiModelCatalog({ codexVersion, outputPath }) {
   return {
     codexVersion: version,
     astraCatalogSha256: astraHash,
-    astraCatalogUrl: astraHash ? OPENAI_LATEST_CATALOG_URL : openAiUrl,
+    astraCatalogUrl: astraHash ? latestUrl : openAiUrl,
     deepSeekCatalogSha256: deepSeekHash,
     modelCount: merged.models.length,
     openAiCatalogUrl: openAiUrl,
+    latestCatalogCommit: resolvedLatestCommit,
+    latestCatalogUrl: latestUrl,
+    backfilledSlugs,
+    skippedLatestSlugs,
     deepSeekSetupUrl: DEEPSEEK_SETUP_URL,
     outputPath: resolvedOutput,
   };
@@ -395,6 +483,7 @@ async function main() {
   const result = await buildApiModelCatalog({
     codexVersion,
     outputPath: args.output,
+    latestCommit: args["latest-commit"] ?? null,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

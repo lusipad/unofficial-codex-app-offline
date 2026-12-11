@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "26.1201.5006.0",
+  "version": "26.1209.2770.0",
   "mode": "api-key",
   "groups": [
     {
@@ -137,12 +137,6 @@
           "reason": null
         },
         {
-          "slug": "native-companion",
-          "visible": false,
-          "label": "原生伴侣应用",
-          "reason": "上游当前对所有用户隐藏"
-        },
-        {
           "slug": "debug",
           "visible": false,
           "label": "调试",
@@ -236,6 +230,12 @@
           "reason": null
         },
         {
+          "slug": "native-companion",
+          "visible": false,
+          "label": "原生伴侣应用",
+          "reason": "上游当前对所有用户隐藏"
+        },
+        {
           "slug": "chronicle",
           "visible": false,
           "label": "电脑历史记录",
@@ -307,28 +307,16 @@
           "reason": null
         },
         {
-          "slug": "cloud-settings",
-          "visible": false,
-          "label": "云端偏好设置",
-          "reason": "需要 ChatGPT 云端"
-        },
-        {
           "slug": "codex-cloud",
           "visible": false,
           "label": "Codex 云端",
           "reason": "需要 ChatGPT 云端访问"
         },
         {
-          "slug": "cloud-environments",
-          "visible": false,
-          "label": "云环境",
-          "reason": "需要 ChatGPT 云端"
-        },
-        {
           "slug": "code-review",
-          "visible": true,
+          "visible": false,
           "label": "代码审查",
-          "reason": null
+          "reason": "需要登录 ChatGPT 账号；本地代码导航所需的语言服务器配置由在线服务下发，离线不可用"
         },
         {
           "slug": "git-settings",
@@ -341,12 +329,6 @@
           "visible": true,
           "label": "环境",
           "reason": null
-        },
-        {
-          "slug": "environments",
-          "visible": false,
-          "label": "云端环境",
-          "reason": "开启云端环境时替代本地「环境」；离线显示本地「环境」"
         },
         {
           "slug": "worktrees",

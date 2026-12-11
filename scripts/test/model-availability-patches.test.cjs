@@ -698,8 +698,9 @@ test("models-api.json is generated as a single release artifact with Astra, GPT-
 
   assert.match(buildSource, /build-api-model-catalog\.mjs/);
   assert.match(buildSource, /models-api\.json/);
+  assert.match(buildSource, /latestCatalogCommit/);
   assert.match(builderSource, /OPENAI_CATALOG_URL/);
-  assert.match(builderSource, /OPENAI_LATEST_CATALOG_URL/);
+  assert.match(builderSource, /OPENAI_COMMIT_CATALOG_URL/);
   assert.match(compatSource, /gpt-6-astra/);
   assert.match(builderSource, /DEEPSEEK_SETUP_URL/);
   assert.match(builderSource, /GPT_56_SLUGS/);

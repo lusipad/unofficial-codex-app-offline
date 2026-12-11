@@ -14,6 +14,12 @@
 > Remote Connections 的 `1042620455`/`4114442250` 也重新纳入共享契约；
 > 设置入口可见，但配对、鉴权和网络失败仍保持官方语义。
 >
+> 2026-12-12 兼容更新：`26.1209.2770.0` 上游在主进程原生实现 `show-settings`
+> （`desktopApplication.showSettings` → `/settings/${section}`），设置 IPC 静态补丁在该版本退化为
+> “识别原生实现即通过”；renderer 动态工具列表改经 app-context 校验器
+> `(0,X.p)({channel:"tools",tools:[...]})` 返回，工具调用处理器改为返回结果、由调用方回包，
+> `node_repl.js` 桥接相应改为直接返回 `{contentItems,success}`，仍属无法下沉到 Gateway 的 renderer 边界。
+>
 > 2026-12-06 兼容更新：`26.1201.5006.0` 上游将「设置 → 导入」的正向 gate `3278809559` 毕业移除，
 > `use-visible-settings-sections` 中 `case "import"` 现仅检查 `!statsigLoading && !killSwitch`
 > （反向 kill-switch `2373428540`）。包验证器兼容该毕业形态，同时强校验 `2373428540` 留在

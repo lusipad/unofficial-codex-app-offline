@@ -2,7 +2,7 @@
 
 <!-- 由 scripts/offline-feature-probe.mjs --promote 生成，请勿手工编辑；不可见原因在 scripts/offline-feature-expectations.json 中维护。 -->
 
-本清单在 **26.1201.5006.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
+本清单在 **26.1209.2770.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
 
 - ✅ 离线可用：设置中可见。
 - — 离线不可见：「说明」列给出原因。
@@ -43,7 +43,6 @@
 | 个性化 (`personalization`) | ✅ |  |
 | 迷你界面和智能伙伴 (`pets`) | ✅ |  |
 | 键盘快捷键 (`keyboard-shortcuts`) | ✅ |  |
-| 原生伴侣应用 (`native-companion`) | — | 上游当前对所有用户隐藏 |
 | 调试 (`debug`) | — | 内部调试页，离线包刻意保持关闭 |
 
 ## 数据与隐私
@@ -72,6 +71,7 @@
 | Rosalind (`rosalind`) | — | OpenAI 云端科学研究助手，离线未安装对应插件 |
 | 密码 (`passwords`) | — | ChatGPT 账号功能 |
 | 电脑操控 (`computer-use`) | ✅ |  |
+| 原生伴侣应用 (`native-companion`) | — | 上游当前对所有用户隐藏 |
 | 电脑历史记录 (`chronicle`) | — | 仅 macOS |
 | 应用快照 (`appshots`) | ✅ |  |
 | Codex Micro (`codex-micro`) | — | 检测到过 Codex Micro 硬件后才显示 |
@@ -88,11 +88,8 @@
 | 钩子 (`hooks-settings`) | ✅ |  |
 | 模型提供商 (`gateways`) | ✅ |  |
 | 连接 (`connections`) | ✅ |  |
-| 云端偏好设置 (`cloud-settings`) | — | 需要 ChatGPT 云端 |
 | Codex 云端 (`codex-cloud`) | — | 需要 ChatGPT 云端访问 |
-| 云环境 (`cloud-environments`) | — | 需要 ChatGPT 云端 |
-| 代码审查 (`code-review`) | ✅ |  |
+| 代码审查 (`code-review`) | — | 需要登录 ChatGPT 账号；本地代码导航所需的语言服务器配置由在线服务下发，离线不可用 |
 | Git (`git-settings`) | ✅ |  |
 | 环境 (`local-environments`) | ✅ |  |
-| 云端环境 (`environments`) | — | 开启云端环境时替代本地「环境」；离线显示本地「环境」 |
 | Worktrees (`worktrees`) | ✅ |  |

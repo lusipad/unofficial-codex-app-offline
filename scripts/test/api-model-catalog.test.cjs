@@ -9,6 +9,8 @@ const modulePromise = import(
   pathToFileURL(path.resolve(__dirname, "../build-api-model-catalog.mjs"))
 );
 
+const REVIEWED_LATEST_SLUGS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"];
+
 function openAiModel(slug, multiAgentVersion = "v2") {
   return {
     slug,
@@ -56,6 +58,7 @@ function fixtures() {
     openAi: {
       models: [
         { slug: "gpt-5.5", display_name: "GPT-5.5" },
+        openAiModel("gpt-6.3-astra"),
         openAiModel("gpt-6.2-sol"),
         openAiModel("gpt-6.2-astra"),
         openAiModel("gpt-5.6-sol"),
@@ -83,6 +86,7 @@ test("merges Astra and DeepSeek entries and applies the OpenAI provider workarou
   expected.models.unshift(structuredClone(astra));
   for (const slug of [
     "gpt-6-astra",
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-5.6-sol",
@@ -110,6 +114,7 @@ test("merges Astra and DeepSeek entries and applies the OpenAI provider workarou
     [
       "gpt-6-astra",
       "gpt-5.5",
+      "gpt-6.3-astra",
       "gpt-6.2-sol",
       "gpt-6.2-astra",
       "gpt-5.6-sol",
@@ -127,6 +132,7 @@ test("merges Astra and DeepSeek entries and applies the OpenAI provider workarou
 
   for (const slug of [
     "gpt-6-astra",
+    "gpt-6.3-astra",
     "gpt-6.2-sol",
     "gpt-6.2-astra",
     "gpt-5.6-sol",
@@ -151,9 +157,9 @@ test("merges Astra and DeepSeek entries and applies the OpenAI provider workarou
 
 test("adds the missing 6.2 models from the reviewed fallback without duplicating versioned entries", async () => {
   const { mergeModelCatalogs } = await modulePromise;
-  for (const missingSlug of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+  for (const missingSlug of REVIEWED_LATEST_SLUGS) {
     const { openAi, astra, deepSeek } = fixtures();
-    const models = openAi.models.filter((model) => model.slug.startsWith("gpt-6.2-"));
+    const models = openAi.models.filter((model) => REVIEWED_LATEST_SLUGS.includes(model.slug));
     openAi.models = openAi.models.filter((model) => model.slug !== missingSlug);
     const fallback = models.map((model) => model.slug === missingSlug
       ? model
@@ -173,22 +179,22 @@ test("adds the missing 6.2 models from the reviewed fallback without duplicating
   }
 });
 
-test("adds both reviewed 6.2 models when neither is in the versioned catalog", async () => {
+test("adds all reviewed latest models when none is in the versioned catalog", async () => {
   const { mergeModelCatalogs } = await modulePromise;
   const { openAi, astra, deepSeek } = fixtures();
-  const fallback = openAi.models.filter((model) => model.slug.startsWith("gpt-6.2-"));
-  openAi.models = openAi.models.filter((model) => !model.slug.startsWith("gpt-6.2-"));
+  const fallback = openAi.models.filter((model) => REVIEWED_LATEST_SLUGS.includes(model.slug));
+  openAi.models = openAi.models.filter((model) => !REVIEWED_LATEST_SLUGS.includes(model.slug));
 
   const merged = mergeModelCatalogs(openAi, deepSeek, astra, fallback);
-  assert.deepEqual(merged.models.slice(0, 2).map((model) => model.slug), [
-    "gpt-6.2-sol", "gpt-6.2-astra",
+  assert.deepEqual(merged.models.slice(0, 3).map((model) => model.slug), [
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra",
   ]);
   assert.ok(fallback.every((model) => model.tool_mode === "code_mode_only"));
 });
 
 test("requires each missing 6.2 model rather than silently publishing an incomplete catalog", async () => {
   const { mergeModelCatalogs } = await modulePromise;
-  for (const slug of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+  for (const slug of REVIEWED_LATEST_SLUGS) {
     const { openAi, astra, deepSeek } = fixtures();
     openAi.models = openAi.models.filter((model) => model.slug !== slug);
     assert.throws(
@@ -200,7 +206,7 @@ test("requires each missing 6.2 model rather than silently publishing an incompl
 
 test("rejects 6.2 entries that are hidden or no longer available for API use", async () => {
   const { mergeModelCatalogs } = await modulePromise;
-  for (const slug of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+  for (const slug of REVIEWED_LATEST_SLUGS) {
     for (const [field, value] of [["visibility", "hide"], ["supported_in_api", false]]) {
       const { openAi, astra, deepSeek } = fixtures();
       openAi.models.find((model) => model.slug === slug)[field] = value;
@@ -212,25 +218,123 @@ test("rejects 6.2 entries that are hidden or no longer available for API use", a
   }
 });
 
-test("rejects unreviewed changes to a fallback 6.2 model", async () => {
+test("backfills eligible new models from latest catalog while filtering ineligible ones", async () => {
+  const { mergeModelCatalogs, isBackfillableLatestModel } = await modulePromise;
+  const { openAi, astra, deepSeek } = fixtures();
+  const latestModels = [
+    // Eligible new model with Codex-backend tool shape -> backfilled and patched.
+    { ...openAiModel("gpt-6.4-astra"), minimal_client_version: "0.177.0" },
+    // Eligible standard model (no Codex-backend-only flags) -> backfilled untouched.
+    {
+      slug: "gpt-6.4-mini",
+      display_name: "GPT-6.4-Mini",
+      visibility: "list",
+      supported_in_api: true,
+      minimal_client_version: "0.170.0",
+      tool_mode: null,
+      multi_agent_version: null,
+      use_responses_lite: false,
+    },
+    // Requires newer CLI -> skipped.
+    { ...openAiModel("gpt-7-future"), minimal_client_version: "0.178.0" },
+    // Hidden model -> skipped.
+    { ...openAiModel("gpt-hidden-exp"), visibility: "hide", minimal_client_version: "0.170.0" },
+    // Not supported in API -> skipped.
+    { ...openAiModel("gpt-chat-only"), supported_in_api: false, minimal_client_version: "0.170.0" },
+    // Unparseable version -> fail closed and skip.
+    { ...openAiModel("gpt-bad-ver"), minimal_client_version: "invalid" },
+    // Already present in versioned catalog -> must not overwrite versioned metadata.
+    { ...openAiModel("gpt-6.2-sol"), display_name: "Changed on main", minimal_client_version: "0.166.0" },
+  ];
+
+  assert.equal(isBackfillableLatestModel(latestModels[0], "0.177.1"), true);
+  assert.equal(isBackfillableLatestModel(latestModels[2], "0.177.1"), false);
+  assert.equal(isBackfillableLatestModel(latestModels[3], "0.177.1"), false);
+  assert.equal(isBackfillableLatestModel(latestModels[4], "0.177.1"), false);
+  assert.equal(isBackfillableLatestModel(latestModels[5], "0.177.1"), false);
+  assert.equal(isBackfillableLatestModel({ ...openAiModel("pre"), minimal_client_version: "0.177.1" }, "0.177.1-alpha.1"), false);
+
+  const merged = mergeModelCatalogs(openAi, deepSeek, astra, latestModels, { codexVersion: "0.177.1" });
+  const slugs = merged.models.map((model) => model.slug);
+  assert.deepEqual(slugs.slice(0, 2), ["gpt-6.4-astra", "gpt-6.4-mini"]);
+  assert.ok(!slugs.includes("gpt-7-future"));
+  assert.ok(!slugs.includes("gpt-hidden-exp"));
+  assert.ok(!slugs.includes("gpt-chat-only"));
+  assert.ok(!slugs.includes("gpt-bad-ver"));
+
+  const patched64 = merged.models.find((model) => model.slug === "gpt-6.4-astra");
+  assert.equal(patched64.tool_mode, null);
+  assert.equal(patched64.multi_agent_version, null);
+  assert.equal(patched64.use_responses_lite, false);
+
+  const standard64 = merged.models.find((model) => model.slug === "gpt-6.4-mini");
+  assert.equal(standard64.tool_mode, null);
+  assert.equal(standard64.use_responses_lite, false);
+
+  const versioned62 = merged.models.find((model) => model.slug === "gpt-6.2-sol");
+  assert.equal(versioned62.display_name, "gpt-6.2-sol");
+});
+
+test("rejects an auto-backfilled model with an unreviewed tool shape", async () => {
+  const { mergeModelCatalogs } = await modulePromise;
+  for (const overrides of [
+    { tool_mode: "experimental_mode", multi_agent_version: "v2", use_responses_lite: true },
+    { tool_mode: "code_mode_only", multi_agent_version: null, use_responses_lite: true },
+    { tool_mode: null, multi_agent_version: "v3", use_responses_lite: false },
+  ]) {
+    const { openAi, astra, deepSeek } = fixtures();
+    const latestModels = [
+      { ...openAiModel("gpt-6.4-unknown"), minimal_client_version: "0.177.0", ...overrides },
+    ];
+    assert.throws(
+      () => mergeModelCatalogs(openAi, deepSeek, astra, latestModels, { codexVersion: "0.177.1" }),
+      /gpt-6\.4-unknown uses an unreviewed tool shape/,
+    );
+  }
+});
+
+test("pins latest catalog fetch to a 40-char commit SHA instead of floating main", async () => {
   const { buildApiModelCatalog } = await modulePromise;
   const originalFetch = globalThis.fetch;
+  const pinnedCommit = "d5532b08a11d1af132be7c9e268511aac65172a8";
+  const requestedUrls = [];
   try {
-    for (const slug of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
-      const { openAi, astra, deepSeek } = fixtures();
-      openAi.models.push(astra);
-      openAi.models = openAi.models.filter((model) => model.slug !== slug);
-      globalThis.fetch = async (url) => ({
+    await assert.rejects(
+      () => buildApiModelCatalog({
+        codexVersion: "0.177.1",
+        outputPath: "unused.json",
+        latestCommit: "main",
+      }),
+      /Invalid OpenAI catalog commit/,
+    );
+
+    const { openAi, astra, deepSeek } = fixtures();
+    openAi.models.push(astra);
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(url);
+      return {
         ok: true,
         text: async () => url.includes("deepseek.com")
           ? `$ModelsJson = @'\n${JSON.stringify(deepSeek)}\n'@`
-          : JSON.stringify(url.includes("/main/") ? { models: [openAiModel(slug)] } : openAi),
-      });
-      await assert.rejects(
-        () => buildApiModelCatalog({ codexVersion: "0.169.0", outputPath: "unused.json" }),
-        new RegExp(`${slug.replaceAll(".", "\\.")} model changed`),
-      );
-    }
+          : JSON.stringify(openAi),
+      };
+    };
+    await assert.rejects(
+      () => buildApiModelCatalog({
+        codexVersion: "0.177.1",
+        outputPath: "unused.json",
+        resolveLatestCommit: async () => pinnedCommit,
+      }),
+      /DeepSeek model catalog changed/,
+    );
+    assert.ok(
+      requestedUrls.some((url) => url.includes(`/${pinnedCommit}/codex-rs/models-manager/models.json`)),
+      `expected pinned commit URL, got: ${requestedUrls.join(", ")}`,
+    );
+    assert.ok(
+      !requestedUrls.some((url) => url.includes("/main/")),
+      `must not fetch floating /main/ URL, got: ${requestedUrls.join(", ")}`,
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -249,7 +353,7 @@ test("extracts the official DeepSeek ModelsJson PowerShell block", async () => {
 
 test("rejects an upstream GPT-5.6 / GPT-6 metadata change instead of silently overwriting it", async () => {
   const { mergeModelCatalogs } = await modulePromise;
-  for (const slug of ["gpt-5.6-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra"]) {
+  for (const slug of ["gpt-5.6-sol", "gpt-6-sol", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"]) {
     for (const [field, value] of [
       ["tool_mode", null],
       ["multi_agent_version", null],

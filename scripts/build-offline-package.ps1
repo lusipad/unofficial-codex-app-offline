@@ -1438,11 +1438,30 @@ $modelCatalogBuilder = Join-Path $scriptRoot 'build-api-model-catalog.mjs'
 $bundledModelCatalog = Join-Path $internalRoot 'models-api.json'
 $modelCatalogAsset = Join-Path $artifactRoot 'models-api.json'
 $bundledCodexBinary = Join-Path $internalRoot 'app\resources\codex.exe'
-& node $modelCatalogBuilder `
+$modelCatalogOutput = & node $modelCatalogBuilder `
     --codex-binary $bundledCodexBinary `
     --output $bundledModelCatalog
 if ($LASTEXITCODE -ne 0) {
     throw "API model catalog generation failed with exit code $LASTEXITCODE."
+}
+$modelCatalogInfo = $null
+$modelCatalogText = ($modelCatalogOutput -join "`n").Trim()
+if (-not [string]::IsNullOrWhiteSpace($modelCatalogText)) {
+    $parsedCatalog = $modelCatalogText | ConvertFrom-Json
+    $backfilledSlugs = @($parsedCatalog.backfilledSlugs)
+    $skippedLatestSlugs = @($parsedCatalog.skippedLatestSlugs)
+    $modelCatalogInfo = [ordered]@{
+        codexVersion = $parsedCatalog.codexVersion
+        openAiCatalogUrl = $parsedCatalog.openAiCatalogUrl
+        latestCatalogCommit = $parsedCatalog.latestCatalogCommit
+        latestCatalogUrl = $parsedCatalog.latestCatalogUrl
+        backfilledSlugs = $backfilledSlugs
+        skippedLatestSlugs = $skippedLatestSlugs
+        deepSeekCatalogSha256 = $parsedCatalog.deepSeekCatalogSha256
+        modelCount = $parsedCatalog.modelCount
+    }
+    $backfilledSummary = if ($backfilledSlugs.Count -gt 0) { $backfilledSlugs -join ', ' } else { 'none' }
+    Write-BuildTrace "API model catalog built ($($parsedCatalog.modelCount) models; main commit $($parsedCatalog.latestCatalogCommit); backfilled from main: $backfilledSummary)."
 }
 Copy-Item -LiteralPath $bundledModelCatalog -Destination $modelCatalogAsset -Force
 $assets.Add($modelCatalogAsset) | Out-Null
@@ -1810,6 +1829,7 @@ $buildMetadata = [ordered]@{
     generatedAt = (Get-Date).ToString('o')
     appSource = $appSourceInfo
     primaryRuntime = $primaryRuntimePluginSource
+    modelCatalog = $modelCatalogInfo
     assets = $assetInfo
 }
 

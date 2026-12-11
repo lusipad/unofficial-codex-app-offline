@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$BuildMetadataPath = 'build-metadata.json',
     [string]$ConfigPath = 'config/offline-package.json',
@@ -299,7 +299,7 @@ if (@($modelCatalogSlugs | Sort-Object -Unique).Count -ne $modelCatalogSlugs.Cou
     throw 'API model catalog contains duplicate model slugs.'
 }
 
-foreach ($slug in @('gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-sol', 'gpt-6-luna')) {
+foreach ($slug in @('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-sol', 'gpt-6-luna')) {
     $model = @($modelCatalogModels | Where-Object { $_.slug -eq $slug })
     if ($model.Count -ne 1) {
         throw "API model catalog must contain exactly one $slug entry."
@@ -311,10 +311,10 @@ foreach ($slug in @('gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-sol'
         [string]::IsNullOrWhiteSpace([string]$model[0].web_search_tool_type)) {
         throw "API model catalog has unexpected custom-provider fields for $slug."
     }
-    if ($slug -in @('gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra') -and $model[0].visibility -ne 'list') {
+    if ($slug -in @('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra') -and $model[0].visibility -ne 'list') {
         throw "API model catalog must expose $slug in the model picker."
     }
-    if ($slug -in @('gpt-6.2-sol', 'gpt-6.2-astra') -and $model[0].supported_in_api -ne $true) {
+    if ($slug -in @('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra') -and $model[0].supported_in_api -ne $true) {
         throw "API model catalog must support $slug in the API."
     }
 }
@@ -472,7 +472,7 @@ try {
         }
         $loadedCatalog = $catalogDebugOutput -join [Environment]::NewLine | ConvertFrom-Json
         $loadedSlugs = @($loadedCatalog.models | ForEach-Object { [string]$_.slug })
-        foreach ($slug in @('gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6-luna', 'deepseek-flash', 'deepseek-v4-pro')) {
+        foreach ($slug in @('gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6-luna', 'deepseek-flash', 'deepseek-v4-pro')) {
             if ($loadedSlugs -notcontains $slug) {
                 throw "Bundled Codex did not load expected model from models-api.json: $slug"
             }
@@ -1973,7 +1973,7 @@ for (const entry of javaScriptEntries) {
   computerUseNodeReplNamespaceGroupSeen ||=
     content.includes('type:`namespace`,name:`node_repl`');
   computerUseNodeReplNamespaceGroupTopLevel ||=
-    /return(?:\s+[A-Za-z_$][\w$]*\?|\s*)\[\{type:`namespace`,name:[A-Za-z_$][\w$.]*,description:[A-Za-z_$][\w$.]*,tools:[A-Za-z_$][\w$]*\},\.\.\.[A-Za-z_$][\w$]*,\{type:`namespace`,name:`node_repl`,description:`Node REPL tools for Computer Use\.`,tools:\[\{type:`function`,name:`js`[\s\S]{0,900}?\}\]\}\](?::[A-Za-z_$][\w$]*\.concat\(\[\{type:`function`,name:`js`|\/\*codex-offline:computer-use-node-repl-dynamic-tool\*\/)/.test(content);
+    /return(?:\s+[A-Za-z_$][\w$]*\?|\s*)(?:\(0,[A-Za-z_$][\w$.]*\)\(\{channel:[`"]tools[`"],tools:)?\[\{type:`namespace`,name:[A-Za-z_$][\w$.]*,description:[A-Za-z_$][\w$.]*,tools:[A-Za-z_$][\w$]*\},\.\.\.[A-Za-z_$][\w$]*,\{type:`namespace`,name:`node_repl`,description:`Node REPL tools for Computer Use\.`,tools:\[\{type:`function`,name:`js`[\s\S]{0,900}?\}\]\}\](?::[A-Za-z_$][\w$]*\.concat\(\[\{type:`function`,name:`js`|(?:\}\))?\/\*codex-offline:computer-use-node-repl-dynamic-tool\*\/)/.test(content);
   computerUseNodeReplDynamicToolCallPatched ||=
     content.includes(COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_PATCH_MARKER) &&
     hasComputerUseNodeReplDynamicToolCallBridge(content) &&

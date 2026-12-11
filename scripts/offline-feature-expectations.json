@@ -15,7 +15,6 @@
     "browser-use",
     "import",
     "notifications",
-    "code-review",
     "voice",
     "agent",
     "personalization",
@@ -30,7 +29,7 @@
   ],
   "expectHidden": [
     "billing",
-    "cloud-settings",
+    "code-review",
     "codex-cloud",
     "debug",
     "rosalind"
@@ -135,6 +134,10 @@
     "cloud-settings": {
       "label": "云端偏好设置",
       "reason": "需要 ChatGPT 云端"
+    },
+    "code-review": {
+      "label": "代码审查",
+      "reason": "需要登录 ChatGPT 账号；本地代码导航所需的语言服务器配置由在线服务下发，离线不可用"
     },
     "codex-cloud": {
       "label": "Codex 云端",

@@ -2115,6 +2115,15 @@ try {
   const SETTINGS_NOT_IMPLEMENTED_CASE_BLOCK_RE =
     /case[`"]navigate-in-new-editor-tab[`"]:case[`"]open-vscode-command[`"]:case[`"]open-extension-settings[`"]:case[`"]open-keyboard-shortcuts[`"]:case[`"]show-settings[`"](?::case[`"]install-wsl[`"])?:throw Error\(`"\$\{([A-Za-z_$][\w$]*)\.type\}" is not implemented in Electron\.`\)/;
 
+  // 26.1209: upstream implemented show-settings natively. The renderer calls
+  // appServices.desktopApplication.showSettings({section}), whose main-process
+  // implementation navigates the main window to `/settings/${section}`, and the
+  // old throw block no longer lists show-settings (it is a no-op `break` case
+  // in the per-window message switch). Treat that native implementation as the
+  // handler being present; anything else still fails closed.
+  const SETTINGS_NATIVE_SHOW_SETTINGS_RE =
+    /showSettings:async ([A-Za-z_$][\w$]*)=>\{[^{}]{0,300}`\/settings\/\$\{\1\.section\}`/;
+
   // Helper: reload the renderer at a given settings route.
   const NAV_HELPER =
     'function _nav(e,r){' +
@@ -2442,8 +2451,11 @@ try {
   // collection is an identifier rather than an inline array literal.
   // 26.1201 removed the `supportsNamespaces` fallback and returns the top-level
   // namespace array unconditionally using `eagerToolNames`/`deferredToolNames`.
+  // 26.1209 passes that namespace array through the app-context validator:
+  // `return(0,X.p)({channel:"tools",tools:[...]})`; the wrapper is captured and
+  // must be closed right after the array, otherwise the match is rejected.
   const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE =
-    /(?<collection>[A-Za-z_$][\w$]*)\.map\((?<item>[A-Za-z_$][\w$]*)=>\(\{type:[`"]function[`"],\.\.\.\k<item>,\.\.\.(?<deferLoadingGuard>(?<supportsNamespaces>[A-Za-z_$][\w$]*)&&[^?]+|![A-Za-z_$][\w$]*\.has\(\k<item>\.name\)\|\|[A-Za-z_$][\w$]*\.includes\(\k<item>\.name\))\?\{deferLoading:!0\}:\{\}\}\)\);return(?:\s+\k<supportsNamespaces>\?|\s*(?!\k<supportsNamespaces>\?))\[\{type:[`"]namespace[`"],name:(?<appNamespace>[A-Za-z_$][\w$.]*),description:(?<appDescription>[A-Za-z_$][\w$.]*),tools:(?<functionTools>[A-Za-z_$][\w$]*)\},\.\.\.(?<namespaceGroups>[A-Za-z_$][\w$]*)\](?::(?<fallbackTools>[A-Za-z_$][\w$]*))?(?:$|(?=[};]))/;
+    /(?<collection>[A-Za-z_$][\w$]*)\.map\((?<item>[A-Za-z_$][\w$]*)=>\(\{type:[`"]function[`"],\.\.\.\k<item>,\.\.\.(?<deferLoadingGuard>(?<supportsNamespaces>[A-Za-z_$][\w$]*)&&[^?]+|![A-Za-z_$][\w$]*\.has\(\k<item>\.name\)\|\|[A-Za-z_$][\w$]*\.includes\(\k<item>\.name\))\?\{deferLoading:!0\}:\{\}\}\)\);return(?:\s+\k<supportsNamespaces>\?|\s*(?!\k<supportsNamespaces>\?))(?<toolsWrapperOpen>\(0,[A-Za-z_$][\w$.]*\)\(\{channel:[`"]tools[`"],tools:)?\[\{type:[`"]namespace[`"],name:(?<appNamespace>[A-Za-z_$][\w$.]*),description:(?<appDescription>[A-Za-z_$][\w$.]*),tools:(?<functionTools>[A-Za-z_$][\w$]*)\},\.\.\.(?<namespaceGroups>[A-Za-z_$][\w$]*)\](?::(?<fallbackTools>[A-Za-z_$][\w$]*))?(?<toolsWrapperClose>\}\))?(?:$|(?=[};]))/;
   // 26.924 destructures the handler options inside the body and no longer
   // receives a queryClient.
   // 26.928 always destructures `transport` and lets the mcp `codex_app`
@@ -2540,6 +2552,37 @@ try {
       `return ${responder.respond}({dispatchMessageFromView:(e,t)=>${responder.messageBus}.dispatchMessage(e,t),hostId:${groups.hostId},method:${groups.serverRequest}.method,threadId:${groups.threadId},response:{id:${responder.requestIdFn}(${groups.requestId}),result:_codexOfflineNodeReplResponse}}),!0}`
     );
   }
+  // 26.1209 turned the dynamic tool handler into a returning call: callTool()
+  // passes `{scope,params,hostId,signal,transport,callerSource}` (no
+  // serverRequest), the handler returns the `{contentItems,success}` result
+  // (or null when it does not own the call) and the caller sends the
+  // response. The claim guard therefore ends with `return null;`, and the
+  // bridge returns its result instead of dispatching a response itself.
+  const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_RETURNING_RE =
+    /(?<prefix>async function [A-Za-z_$][\w$]*\((?<options>[A-Za-z_$][\w$]*)\)\{(?:let [A-Za-z_$][\w$]*=\{[^{}]*\};)?(?:try\{)?let\{scope:(?<scope>[A-Za-z_$][\w$]*),params:(?<params>[A-Za-z_$][\w$]*),hostId:(?<hostId>[A-Za-z_$][\w$]*),signal:(?<signal>[A-Za-z_$][\w$]*),transport:(?<transport>[A-Za-z_$][\w$]*)\}=\k<options>,\{threadId:(?<threadId>[A-Za-z_$][\w$]*),tool:(?<tool>[A-Za-z_$][\w$]*)\}=\k<params>[\s\S]{0,4000}?if\(\k<signal>\?\.aborted\|\|(?:[A-Za-z_$][\w$.]*\.dynamicToolCalls!=null|null!=[A-Za-z_$][\w$.]*\.dynamicToolCalls)&&!await [A-Za-z_$][\w$.]*\.dynamicToolCalls\.tryClaimExecution\(\{callId:\k<params>\.callId,hostId:\k<hostId>,threadId:\k<threadId>,turnId:\k<params>\.turnId\}\)\|\|\k<signal>\?\.aborted\)return null;)/;
+  function computerUseNodeReplDynamicToolCallReturningReplacement(...args) {
+    const groups = args.at(-1);
+    const source = args.at(-2);
+    const appServerRequestFn = findAppServerRequestBusName(source);
+    if (!appServerRequestFn) {
+      throw new Error(
+        'Could not locate app-server request bus for Computer Use node_repl.js bridge.',
+      );
+    }
+    return (
+      groups.prefix +
+      `if(${groups.params}.namespace===\`node_repl\`&&${groups.tool}===\`js\`){` +
+      'let _codexOfflineNodeReplResult,_codexOfflineNodeReplResponse;try{' +
+      `_codexOfflineNodeReplResult=await ${appServerRequestFn}(${groups.scope},${groups.hostId}).sendRequest(` +
+      '`mcpServer/tool/call`,{threadId:' + groups.threadId +
+      ',server:`node_repl`,tool:`js`,arguments:' + groups.params + '.arguments});' +
+      COMPUTER_USE_NODE_REPL_RESULT_TEXT_CODE +
+      '_codexOfflineNodeReplResponse={contentItems:[{type:`inputText`,text:_codexOfflineNodeReplText}],success:_codexOfflineNodeReplResult?.isError!==!0}' +
+      '}catch(_codexOfflineNodeReplError){_codexOfflineNodeReplResponse={contentItems:[{type:`inputText`,text:String(_codexOfflineNodeReplError?.message??_codexOfflineNodeReplError)}],success:!1}}' +
+      COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_PATCH_MARKER +
+      'return _codexOfflineNodeReplResponse}'
+    );
+  }
   const COMPUTER_USE_NODE_REPL_NAMESPACE_TOOL_SPEC =
     '{type:`function`,name:`js`,description:`Execute JavaScript in the persistent Node REPL used by Computer Use.`,' +
     'inputSchema:{type:`object`,additionalProperties:!1,properties:{code:{type:`string`,' +
@@ -2561,8 +2604,16 @@ try {
       functionTools,
       namespaceGroups,
       fallbackTools,
+      toolsWrapperOpen,
+      toolsWrapperClose,
     } = args.at(-1);
     if (Boolean(supportsNamespaces) !== Boolean(fallbackTools)) {
+      return args[0];
+    }
+    if (Boolean(toolsWrapperOpen) !== Boolean(toolsWrapperClose)) {
+      return args[0];
+    }
+    if (toolsWrapperOpen && supportsNamespaces) {
       return args[0];
     }
     const namespaceArray =
@@ -2574,7 +2625,7 @@ try {
       `...${deferLoadingGuard}?{deferLoading:!0}:{}}));` +
       (supportsNamespaces
         ? `return ${supportsNamespaces}?${namespaceArray}:${fallbackTools}.concat([${COMPUTER_USE_NODE_REPL_NAMESPACE_TOOL_SPEC}])`
-        : `return${namespaceArray}`) +
+        : `return${toolsWrapperOpen ?? ''}${namespaceArray}${toolsWrapperClose ?? ''}`) +
       COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER
     );
   }
@@ -2602,9 +2653,16 @@ try {
     return { content: next, alreadyCorrect: false, patched: next !== content };
   }
   function patchComputerUseNodeReplDynamicToolCall(content) {
-    const next = content.replace(
+    let next = content.replace(
       COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_CANONICAL_RE,
       computerUseNodeReplDynamicToolCallReplacement,
+    );
+    if (next !== content) {
+      return { content: next, alreadyCorrect: false, patched: true };
+    }
+    next = content.replace(
+      COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_RETURNING_RE,
+      computerUseNodeReplDynamicToolCallReturningReplacement,
     );
     return { content: next, alreadyCorrect: false, patched: next !== content };
   }
@@ -2891,6 +2949,7 @@ try {
   }
 
   const settingsPatchedFiles = [];
+  const settingsNativeFiles = [];
   const settingsRoutePatchedFiles = [];
   let settingsHandlerSeen = false;
 
@@ -2945,6 +3004,10 @@ try {
     settingsHandlerSeen ||=
       content.includes('case`show-settings`:{') ||
       content.includes('case"show-settings":{');
+    if (!settingsHandlerSeen && SETTINGS_NATIVE_SHOW_SETTINGS_RE.test(content)) {
+      settingsHandlerSeen = true;
+      settingsNativeFiles.push(path.relative(tmpDir, filePath));
+    }
 
     if (modified) {
       fs.writeFileSync(filePath, content, 'utf8');
@@ -2959,6 +3022,9 @@ try {
       `Settings route mapping fixed in ` +
       `${settingsRoutePatchedFiles.join(', ')}.`,
     );
+  }
+  if (settingsNativeFiles.length > 0) {
+    log(`Settings IPC handled natively by upstream showSettings in ${settingsNativeFiles.join(', ')}; patch not required.`);
   }
   if (!settingsHandlerSeen) {
     failRequiredPatch('Could not locate the "not implemented" throw for show-settings. ' +

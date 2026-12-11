@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-12-12
+
+### 中文
+
+- 修复 `26.1209.x` 官方包离线构建失败问题（CI Run `48853641020`，本地以当前 Store 包 `26.1209.2770.0` 复现）：
+  1. **根因**：
+     - 上游在主进程原生实现了 `show-settings`（`desktopApplication.showSettings` 直接把主窗口导航到 `` `/settings/${section}` ``），旧的 `"not implemented in Electron"` throw 分支不再包含 `show-settings`，导致 `patch-app-asar.mjs` 报 `REQUIRED PATCH FAILED: Could not locate the "not implemented" throw for show-settings`。
+     - 渲染器动态工具构建器 `DNqo.Nz` 改为通过 app-context 校验器返回：`return(0,r.p)({channel:"tools",tools:[...]})`，导致 `COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE` 失配（`Could not locate renderer dynamic tools list to expose Computer Use node_repl.js`）。
+     - 动态工具调用处理器 `ysE7.t` 改为“返回结果”契约：`callTool()` 直接传入 `{scope,params,hostId,signal,transport,callerSource}`（不再有 `serverRequest`），处理器返回 `{contentItems,success}` 或 `null`，由调用方回包；执行权声明守卫以 `return null;` 结束，导致 node_repl 调用桥接失配。
+     - 离线功能探针：「设置 → 代码审查」不再可见。上游移除了语言服务器配置为空时的内置 `latex`（texlab）默认项，本地 LSP「代码导航」标签页完全依赖 Statsig 动态配置 `codex-app-language-server-config` 下发，离线无配置；`cloud`/`app` 标签页仍需 ChatGPT 登录（`unsupported-auth`）。属上游行为变化，离线包不伪造在线配置。上游同时移除了 `cloud-settings`、`cloud-environments`、`environments` 分区。
+  2. **改动落点**：
+     - `scripts/patch-app-asar.mjs`：新增 `SETTINGS_NATIVE_SHOW_SETTINGS_RE`，识别上游原生 `showSettings` 实现时视为设置处理器已存在（不再打补丁，其他结构仍 fail-closed）；`COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE` 支持捕获并原样闭合 `(0,X.p)({channel:"tools",tools:...})` 包装；新增 `COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_RETURNING_RE`，在返回式处理器中桥接 `node_repl/js` 到 app-server `mcpServer/tool/call` 并直接返回结果。
+     - `scripts/verify-offline-package.ps1`：顶层 `node_repl` namespace 断言接受 app-context 校验器包装。
+     - `web-gateway/gateway/src/ipc/codex/capabilityContractData.cjs`：更新 `settings-route-map` 补丁记录证据。
+     - `scripts/test/current-bundle-compatibility.test.cjs`：新增 `26.1209` 动态工具列表、返回式工具调用桥接（含执行验证与 fail-closed）及原生 `showSettings` 识别回归测试。
+     - `scripts/offline-feature-expectations.json`、`docs/baselines/offline-features.json`、`docs/offline-features.md`：`code-review` 移入 `expectHidden` 并补充原因，移除上游已删除的 `cloud-settings` 期望；基线 promote 至 `26.1209.2770.0`。
+  3. **验证结果**：
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：315 项全部通过；
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1209.2770.0` 完整离线包与安装器构建通过；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1209.2770.0\build-metadata.json -RequireInstallerAsset`：ASAR 补丁校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）与离线功能探针（`22/50` 设置分区可见）全量通过；
+     - 安装包路径：`dist/offline/codex-offline-26.1209.2770.0/codex-offline-26.1209.2770.0-setup.exe`（SHA256：`2B36CDFB9C13A10ADA7B4861D2B9CC65E264AB9B0795AAEAFD3B5E659A72B53A`）。
+  4. **未覆盖风险**：gate 报告相对 `26.1201.5006.0` 有 `33 new / 25 gone`（其中 15 个新 gate 按默认放开），尚未按 `docs/maintenance/gate-report.md` 逐一审阅，`docs/baselines/gate-baseline.json` 未更新；未在真实界面中手动点击 Computer Use `node_repl` 调用与设置跳转。
+- 新增 `GPT-6.3-Astra`（`gpt-6.3-astra`）并将 `models-api.json` 升级为“版本底座 + 锁定 `main` commit 按规则自动补全”机制：
+  - 包内 CLI `0.177.1` 对应的 `rust-v0.177.1` 目录仍作为底座，已有模型的参数不被 `main` 覆盖；
+  - `scripts/build-api-model-catalog.mjs` 解析 `openai/codex` `main` 的 40 位 commit SHA（支持 `--latest-commit` 复现），将底座缺少且满足 `visibility = "list"`、`supported_in_api = true` 与 `minimal_client_version <= codex-cli` 的新模型自动补入（当前补入 `gpt-6.3-astra`），不再为每个新模型手工维护固定指纹；对采用 `code_mode_only` + `use_responses_lite: true` 的补入模型统一应用 custom-provider 临时修正，未知工具形状仍 fail-closed；
+  - `scripts/build-offline-package.ps1` 将 `modelCatalog`（含 `latestCatalogCommit`、`backfilledSlugs`、`skippedLatestSlugs`）写入 `build-metadata.json` 并在构建日志输出；
+  - `scripts/verify-offline-package.ps1` 断言 `gpt-6.3-astra` 可见、API 可用且被包内 `codex.exe debug models` 成功加载；同步更新 `scripts/test/api-model-catalog.test.cjs` 与 `docs/models-api.md`。
+
+### English
+
+- Fixed the offline package build failure on official build `26.1209.x` (CI Run `48853641020`, reproduced locally on Store build `26.1209.2770.0`):
+  1. **Root cause**: upstream implemented `show-settings` natively in the main process (`desktopApplication.showSettings`), so the old "not implemented" throw no longer lists it; the renderer dynamic tools builder now returns through the app-context validator `(0,r.p)({channel:"tools",tools:[...]})`; the dynamic tool call handler now returns the tool result (no `serverRequest`, claim guard ends with `return null;`); and Settings → Code review is hidden offline because upstream dropped the built-in `latex` language-server default, leaving the local Code Navigation tab entirely driven by the Statsig dynamic config `codex-app-language-server-config` (other tabs still require ChatGPT auth). Upstream also removed the `cloud-settings`, `cloud-environments`, and `environments` sections.
+  2. **Changes**: `scripts/patch-app-asar.mjs` accepts the native `showSettings` handler, closes the captured tools-validator wrapper, and bridges `node_repl/js` in the returning handler; `scripts/verify-offline-package.ps1` accepts the wrapped top-level namespace; contract evidence updated; regression tests added; offline feature expectations/baseline moved `code-review` to hidden and dropped the removed `cloud-settings` expectation.
+  3. **Residual risk**: the gate report shows `33 new / 25 gone` vs `26.1201.5006.0` (15 new gates default-on) pending the gate review; `gate-baseline.json` was not updated. Computer Use `node_repl` calls and settings navigation were not clicked through manually.
+- Added `GPT-6.3-Astra` (`gpt-6.3-astra`) and upgraded `models-api.json` generation to versioned-base + pinned-commit rule-based backfill from `openai/codex` `main`: the `rust-v<cli>` tag remains the source of truth for all models it contains, while `build-api-model-catalog.mjs` resolves `main` to a 40-char commit SHA (recorded in `build-metadata.json` under `modelCatalog` and reproducible via `--latest-commit`) and automatically backfills any missing model with `visibility: "list"`, `supported_in_api: true`, and `minimal_client_version <= codex-cli`. Backfilled models using `code_mode_only` + `use_responses_lite: true` receive the custom-provider workaround while unreviewed tool shapes fail closed; the package verifier asserts `gpt-6.3-astra` is listed, API-supported, and loaded by the bundled `codex.exe`.
+
 ## 2026-12-06
 
 ### 中文

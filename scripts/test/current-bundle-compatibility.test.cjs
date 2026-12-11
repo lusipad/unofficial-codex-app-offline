@@ -892,6 +892,77 @@ test("26.1021 package verification accepts the imported app-server host resolver
   assert.equal(verifierBridge.hasComputerUseNodeReplDynamicToolCallBridge(fixture), true);
 });
 
+// 26.1209.2770.0 (ysE7.t): callTool() passes params directly (no serverRequest),
+// the handler returns the tool result (or null) and the caller responds.
+const DYNAMIC_TOOL_HANDLER_26_1209 =
+  "async function f(e){let t={stack:[],error:void 0,hasError:!1};try{" +
+  "let{scope:f,params:m,hostId:g,signal:_,transport:v}=e,{threadId:y,tool:I}=m," +
+  "E={callId:m.callId,isRemoteHost:\"local\"!==g,tool:I,turnId:m.turnId};" +
+  "if(c.v.info(\"dynamic_app_tool_renderer_execution_started\",{safe:E,sensitive:{}}),!y)" +
+  "return c.v.error(\"Missing threadId for dynamic tool call request\",{safe:{},sensitive:{params:m}}),null;" +
+  "let A=(0,a.JXB)(y),T=(0,o.V)(f,g),C=\"chatgpt\"!==e.callerSource;" +
+  "if(\"dynamic\"===v&&w?.matchesOriginatingClient===!1)return null;" +
+  "if(_?.aborted||null!=d.appServices.dynamicToolCalls&&!await d.appServices.dynamicToolCalls.tryClaimExecution(" +
+  "{callId:m.callId,hostId:g,threadId:y,turnId:m.turnId})||_?.aborted)return null;" +
+  "let P=async()=>!1;return await run({scope:f,hostId:g,tool:(null==m.namespace||m.namespace===s.PD)?I:void 0,isCancelled:P})" +
+  "}catch(e){t.error=e,t.hasError=!0}finally{(0,i._)(t)}}";
+
+test("26.1209 returning dynamic tool handler bridges node_repl and returns the tool result", async () => {
+  const patchComputerUseNodeReplDynamicToolCall = loadDynamicToolCallPatch();
+  const patched = patchComputerUseNodeReplDynamicToolCall(DYNAMIC_TOOL_HANDLER_26_1209);
+
+  assert.equal(patched.patched, true);
+  assert.match(
+    patched.content,
+    /return null;if\(m\.namespace===`node_repl`&&I===`js`\)\{[\s\S]*await \(0,o\.V\)\(f,g\)\.sendRequest\(`mcpServer\/tool\/call`,\{threadId:y,server:`node_repl`,tool:`js`,arguments:m\.arguments\}\)/,
+  );
+  assert.match(
+    patched.content,
+    /\/\*codex-offline:computer-use-node-repl-dynamic-tool-call\*\/return _codexOfflineNodeReplResponse\}let P=/,
+  );
+  assert.doesNotMatch(patched.content, /dispatchMessageFromView/);
+
+  // Execute the patched handler: node_repl/js returns the bridged result.
+  const sent = [];
+  const handler = Function(
+    "c", "a", "o", "d", "i", "s", "w", "run",
+    `"use strict";${patched.content};return f;`,
+  )(
+    { v: { info() {}, error() {} } },
+    { JXB: (id) => id },
+    { V: () => ({ sendRequest: async (method, params) => { sent.push({ method, params }); return { content: [{ type: "text", text: "42" }] }; } }) },
+    { appServices: { dynamicToolCalls: null } },
+    { _: () => {} },
+    { PD: "codex_app" },
+    undefined,
+    async () => "native",
+  );
+  const result = await handler({
+    scope: {},
+    hostId: "local",
+    signal: undefined,
+    transport: "mcp",
+    params: { threadId: "th", tool: "js", namespace: "node_repl", callId: "c1", turnId: "t1", arguments: { code: "1" } },
+  });
+  assert.deepEqual(result, { contentItems: [{ type: "inputText", text: "42" }], success: true });
+  assert.deepEqual(sent, [{ method: "mcpServer/tool/call", params: { threadId: "th", server: "node_repl", tool: "js", arguments: { code: "1" } } }]);
+  const other = await handler({
+    scope: {}, hostId: "local", transport: "mcp",
+    params: { threadId: "th", tool: "other", namespace: "codex_app", callId: "c2", turnId: "t1" },
+  });
+  assert.equal(other, "native");
+
+  // The verifier recognises the bridge in the patched chunk.
+  const verifierBridge = Function(
+    `"use strict";\n${verifierSourceSlice("function findAppServerRequestBusName", "const PLUGINS_API_KEY_NAV_PATCH_MARKER =")}\nreturn { hasComputerUseNodeReplDynamicToolCallBridge };`,
+  )();
+  assert.equal(verifierBridge.hasComputerUseNodeReplDynamicToolCallBridge(patched.content), true);
+
+  // A claim guard that no longer returns null is a different contract: fail closed.
+  const drifted = DYNAMIC_TOOL_HANDLER_26_1209.replace("||_?.aborted)return null;", "||_?.aborted)return!1;");
+  assert.equal(patchComputerUseNodeReplDynamicToolCall(drifted).patched, false);
+});
+
 test("26.803 Chrome pipe filter accepts platform-aware listing functions", () => {
   const matchSource = sourceSlice(
     "    const legacyPipeListMatch =",
@@ -1264,6 +1335,85 @@ test("26.1201 dynamic tools expose node_repl in unconditional namespace return a
     'let a=e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}));' +
     'return m?[{type:"namespace",name:s,description:r.l2,tools:a},...i]:[]}';
   assert.equal(patchComputerUseNodeReplDynamicTools(drifted).patched, false);
+});
+
+test("26.1209 dynamic tools expose node_repl through the app-context tools validator", () => {
+  const dynamicToolsBlock = sourceSlice(
+    "  const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_SPEC =",
+    "\n  function patchComputerUseNodeReplDynamicToolCall(",
+  );
+  const patchComputerUseNodeReplDynamicTools = Function(
+    "COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER",
+    `"use strict";\n${dynamicToolsBlock}\nreturn patchComputerUseNodeReplDynamicTools;`,
+  )("/*codex-offline:computer-use-node-repl-dynamic-tool*/");
+  const verifierBlock = verifierSourceSlice(
+    "  computerUseNodeReplDynamicToolPatched ||=",
+    "\n  computerUseNodeReplDynamicToolCallPatched ||=",
+  );
+  const evaluateVerifier = Function(
+    "content",
+    `"use strict";
+     const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER = "/*codex-offline:computer-use-node-repl-dynamic-tool*/";
+     let computerUseNodeReplDynamicToolPatched = false;
+     let computerUseNodeReplNamespaceGroupSeen = false;
+     let computerUseNodeReplNamespaceGroupTopLevel = false;
+     ${verifierBlock}
+     return { computerUseNodeReplDynamicToolPatched, computerUseNodeReplNamespaceGroupTopLevel };`,
+  );
+
+  // 26.1209.2770.0 (DNqo.Nz): the namespace array is validated by the
+  // app-context helper `(0,r.p)({channel:"tools",tools:[...]})`.
+  const fixture1209 =
+    'Nz:function({tools:e,eagerToolNames:t,deferredToolNames:n,additionalNamespaces:i}){' +
+    'let a=e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}));' +
+    'return(0,r.p)({channel:"tools",tools:[{type:"namespace",name:s.PD,description:s.l2,tools:a},...i]})},PD:s';
+
+  const patched = patchComputerUseNodeReplDynamicTools(fixture1209);
+  assert.equal(patched.patched, true);
+  assert.match(patched.content, /return\(0,r\.p\)\(\{channel:"tools",tools:\[\{type:`namespace`/);
+  assert.match(patched.content, /name:`node_repl`[\s\S]*\]\}\)\/\*codex-offline:computer-use-node-repl-dynamic-tool\*\/\}/);
+
+  const seenChannels = [];
+  const mod = Function("r", "s", `"use strict";return({${patched.content}});`)(
+    { p: (input) => { seenChannels.push(input.channel); return input.tools; } },
+    { PD: "codex_app", l2: "Tools provided by the Codex app." },
+  );
+  const built = mod.Nz({
+    tools: [{ name: "sample_tool" }],
+    eagerToolNames: new Set(["sample_tool"]),
+    deferredToolNames: [],
+    additionalNamespaces: [{ type: "namespace", name: "plugin_ns", description: "p", tools: [] }],
+  });
+  assert.deepEqual(seenChannels, ["tools"]);
+  assert.deepEqual(built.map((entry) => entry.name), ["codex_app", "plugin_ns", "node_repl"]);
+  assert.equal(built[2].tools[0].name, "js");
+
+  assert.equal(patchComputerUseNodeReplDynamicTools(patched.content).alreadyCorrect, true);
+  const verified = evaluateVerifier(patched.content);
+  assert.equal(verified.computerUseNodeReplDynamicToolPatched, true);
+  assert.equal(verified.computerUseNodeReplNamespaceGroupTopLevel, true);
+
+  // An unclosed or differently-shaped wrapper must fail closed.
+  const unclosed = fixture1209.replace("...i]})}", "...i],extra:1})}");
+  assert.equal(patchComputerUseNodeReplDynamicTools(unclosed).patched, false);
+});
+
+test("26.1209 show-settings native upstream implementation satisfies the settings handler check", () => {
+  const regexSource = sourceSlice(
+    "  const SETTINGS_NATIVE_SHOW_SETTINGS_RE =",
+    "\n\n  // Helper: reload the renderer at a given settings route.",
+  );
+  const nativeRe = Function(
+    `"use strict";\n${regexSource}\nreturn SETTINGS_NATIVE_SHOW_SETTINGS_RE;`,
+  )();
+  const fixture1209 =
+    'openInMainWindow:e=>A(e),showSettings:async e=>{let t=await u();' +
+    't&&(t.isMinimized()&&t.restore(),t.show(),t.focus(),v(t,`/settings/${e.section}`,e.state))},quit:t=>{}';
+  assert.match(fixture1209, nativeRe);
+  // A different variable for the section, or a missing settings route, is not native support.
+  assert.doesNotMatch(fixture1209.replace("${e.section}", "${t.section}"), nativeRe);
+  assert.doesNotMatch(fixture1209.replace("/settings/", "/other/"), nativeRe);
+  assert.match(patchScriptSource, /SETTINGS_NATIVE_SHOW_SETTINGS_RE\.test\(content\)/);
 });
 
 test("26.825 worktree resolver rejects the retired pre-HEAD shape", () => {

@@ -576,7 +576,7 @@ const DESKTOP_ASAR_PATCHES = Object.freeze([
     tier: "required",
     assert: "negative",
     evidence:
-      "26.903.8094.0: the Electron build throws \"not implemented\" for show-settings and open-config-toml, so those menu entries do nothing without this.",
+      "26.903.8094.0: the Electron build throws \"not implemented\" for show-settings and open-config-toml, so those menu entries do nothing without this. 26.1209.2770.0: upstream implements show-settings natively (desktopApplication.showSettings navigates to `/settings/${section}`); the patcher accepts that native handler instead of patching, and this marker only applies to older bundles.",
     reverify: "The upstream throw no longer matching means upstream implemented the handlers.",
   }),
   Object.freeze({
