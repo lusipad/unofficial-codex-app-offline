@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "26.1209.2770.0",
+  "version": "26.1212.4238.0",
   "mode": "api-key",
   "groups": [
     {
@@ -76,6 +76,12 @@
           "visible": false,
           "label": "代码审查用量",
           "reason": "需要 ChatGPT 账号计划"
+        },
+        {
+          "slug": "trusted-access",
+          "visible": false,
+          "label": "受信任访问",
+          "reason": "ChatGPT 账号功能"
         }
       ]
     },

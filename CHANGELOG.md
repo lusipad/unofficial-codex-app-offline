@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-16
+
+### 中文
+
+- 修复 `26.1212.4238.0` 官方包离线构建失败问题（CI Run `49622089978`）：
+  1. **根因**：
+     - `26.1212.4238.0` 的 Rspack 渲染器产物将跨模块导出调用由间接调用 `(0,mod.fn)(...)` 改为直接成员调用 `mod.fn(...)`，且部分模块的 require 形参被压缩为非 `n` 标识符，导致 4 处静态 `webview.asar` 补丁失配：
+       - Fast mode 可用性补丁（`ipV4` 模块 `c=_&&!S&&null!=w?a.W(w):null`）；
+       - Computer Use `node_repl` 顶层动态工具列表补丁（`return r.p({channel:"tools",tools:[...]})`）；
+       - Workspace Dependencies 设置门控补丁（`var A=t("eXbv")` + `ez.Z(A.D)`）；
+       - 自定义模型显示名回退补丁（`e=d.K(p,{stripGptPrefix:w})`）。
+     - 侧边栏 Activity 优先级开关从 Jotai getter `({get:e})=>...` 迁移为 signal `derived$` atom `(e,{get:t})=>e.derived$(null,()=>t(o.J,"4039078146")&&"denied"!==t(i.E).status)`，导致 `patchSidebarActivitySurface` 失配。
+     - 归档会话分页生成器在 `thread/list` 请求选项中新增 `coalesce:!1`（`{priority:"background",source:"thread_list",coalesce:!1}`），导致 `patchArchivedThreadsPartialList` 失配。
+     - 上游 DeepSeek 官方模型目录脚本更新了 `deepseek-flash`（启用 `tool_mode: "code_mode_only"`、`node_repl_disabled: false` 与 GPT-6 指令模板，图像输入与搜索能力保持不变），导致 `build-api-model-catalog.mjs` 的固定 SHA256 校验失败。
+  2. **改动落点**：
+     - `scripts/patch-app-asar.mjs`：兼容 Rspack 直接成员调用（Fast mode `serviceTierAccess`、Computer Use `node_repl` 工具校验包装并保持 `return ` 空格合法语法、Workspace Dependencies 非 `n` require 形参与直接 hook 调用、模型显示名格式化器）；`patchSidebarActivitySurface` 支持 `derived$` signal atom；`patchArchivedThreadsPartialList` 捕获并原样保留可选 `coalesce:!1` 请求选项。
+     - `scripts/verify-offline-package.ps1`：同步更新 Fast mode 未补丁残留检查、顶层 `node_repl` namespace 工具包装断言与侧边栏 Activity `derived$` 断言。
+     - `web-gateway/gateway/src/official/assetPatches.ts`：同步更新 `FAST_MODE_SERVICE_TIER_ACCESS_PATTERN` 支持直接成员调用（`a.W(w)`），并验证所有运行时补丁在未补丁的 `26.1212.4238.0` `webview.asar` 上均正常命中。
+     - `scripts/build-api-model-catalog.mjs`：审阅上游 DeepSeek 目录变更后更新 `DEEPSEEK_CATALOG_SHA256` 至 `a152c463c488b77098baa612266ce803d39c9f83d19d25788855328fcffb5c12`。
+     - `scripts/offline-feature-expectations.json`、`docs/baselines/offline-features.json`、`docs/offline-features.md`：为上游新增的 ChatGPT 账号设置分区 `trusted-access` 补充说明，并将基线 promote 至 `26.1212.4238.0`（`22/51` 个设置分区离线可见）。
+     - `scripts/test/offline-ui-gates.test.cjs`、`scripts/test/current-bundle-compatibility.test.cjs`、`scripts/test/model-availability-patches.test.cjs`、`web-gateway/gateway/test/officialAssetPatches.test.cjs`：补充 `26.1212` 全部补丁与验证器回归测试。
+  3. **验证结果**：
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：316 项全部通过；
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1212.4238.0` 完整离线包与安装器构建通过（零补丁漂移，双 `ELECTRONASAR` 哈希已更新，`models-api.json` 包含 17 个模型）；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1212.4238.0\build-metadata.json -RequireInstallerAsset`：ASAR 补丁校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）与离线功能探针（`22/51` 设置分区可见，无告警）全量通过；
+     - 安装包路径：`dist/offline/codex-offline-26.1212.4238.0/codex-offline-26.1212.4238.0-setup.exe`（SHA256：`53DB760EA06108EA0BE60C40432FEA4D43A2FF5AC458255AE50B2F2F1D7B71BE`）。
+  4. **未覆盖风险**：gate 报告相对 `26.1201.5006.0` 有 `65 new / 29 gone / 0 changed`，尚未按 `docs/maintenance/gate-report.md` 逐一审阅，`docs/baselines/gate-baseline.json` 未更新；未在真实界面中手工点击 Fast mode 切换、归档会话翻页、Workspace Dependencies 设置项或安装器升级/卸载全流程。
+
+### English
+
+- Fixed the offline package build failure on official build `26.1212.4238.0` (CI Run `49622089978`):
+  1. **Root cause**:
+     - Rspack output in `26.1212.4238.0` switched cross-module calls from indirect `(0,mod.fn)(...)` to direct member calls `mod.fn(...)` (and minified module require params to identifiers other than `n`), breaking four static webview patches: Fast mode `serviceTierAccess` (`a.W(w)`), Computer Use `node_repl` dynamic tools validator (`return r.p({channel:"tools",tools:[...]})`), Workspace Dependencies gate hook (`var A=t("eXbv")` + `ez.Z(A.D)`), and custom model-label fallback (`d.K(p,{stripGptPrefix:w})`).
+     - The sidebar Activity priority selector migrated from Jotai `({get:e})=>...` to a signal `derived$` atom `(e,{get:t})=>e.derived$(null,()=>t(o.J,"4039078146")&&"denied"!==t(i.E).status)`.
+     - The archived threads pagination generator added `coalesce:!1` to `thread/list` request options (`{priority:"background",source:"thread_list",coalesce:!1}`).
+     - Upstream DeepSeek updated `deepseek-flash` in its Codex setup script (`tool_mode: "code_mode_only"`, `node_repl_disabled: false`, GPT-6 prompt template; image/search capabilities unchanged), changing the catalog SHA256.
+  2. **Changes**: updated `scripts/patch-app-asar.mjs`, `scripts/verify-offline-package.ps1`, and `web-gateway/gateway/src/official/assetPatches.ts` for all six bundle drifts; updated `DEEPSEEK_CATALOG_SHA256` in `scripts/build-api-model-catalog.mjs`; documented `trusted-access` in `scripts/offline-feature-expectations.json` and promoted `docs/baselines/offline-features.json` / `docs/offline-features.md` to `26.1212.4238.0`; added regression tests across `scripts/test/` and `web-gateway/gateway/test/`.
+  3. **Verification**: all 316 unit tests pass, Web Gateway builds cleanly, `build-offline-package.ps1 -RequireInstaller` and `verify-offline-package.ps1 -RequireInstallerAsset` pass with zero patch drift and zero probe warnings (`22/51` settings sections visible). Installer: `dist/offline/codex-offline-26.1212.4238.0/codex-offline-26.1212.4238.0-setup.exe` (SHA256: `53DB760EA06108EA0BE60C40432FEA4D43A2FF5AC458255AE50B2F2F1D7B71BE`).
+  4. **Residual risk**: gate report shows `65 new / 29 gone / 0 changed` vs `26.1201.5006.0` (not yet audited; `docs/baselines/gate-baseline.json` unchanged); manual UI click-through for Fast mode, archived pagination, Workspace Dependencies, and installer upgrade/uninstall was not performed.
+
 ## 2026-12-12
 
 ### 中文

@@ -63,6 +63,10 @@
       "label": "可信联系人",
       "reason": "ChatGPT 账号功能"
     },
+    "trusted-access": {
+      "label": "受信任访问",
+      "reason": "ChatGPT 账号功能"
+    },
     "safety": {
       "label": "安全",
       "reason": "ChatGPT 账号功能"

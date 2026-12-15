@@ -529,6 +529,24 @@ test("priority surface carries its dedicated static gate marker", () => {
   assert.ok(verifierSurface.sidebarActivityUnpatchedSurfaceRe.test(fixture));
   assert.ok(verifierSurface.sidebarActivityPatchedSurfaceRe.test(result.content));
 
+  // 26.1212 migrated the sidebar priority selector to a signal `derived$` atom.
+  const derivedFixture =
+    'h=n.l(l.u,(e,{get:t})=>e.derived$(null,()=>t(o.J,"4039078146")&&"denied"!==t(i.E).status));';
+  const derivedResult = patchSidebarActivitySurface(derivedFixture);
+  assert.equal(derivedResult.patched, true);
+  assert.equal(derivedResult.sidebarSurfaceSeen, true);
+  assert.equal(derivedResult.sidebarCorrect, true);
+  assert.ok(
+    derivedResult.content.includes(
+      `(e,{get:t})=>e.derived$(null,()=>!0${sidebarMarker}&&"denied"!==t(i.E).status)`,
+    ),
+  );
+  assert.equal(patchSidebarActivitySurface(derivedResult.content).patched, false);
+  assert.equal(patchSidebarActivitySurface(derivedResult.content).sidebarCorrect, true);
+  assert.ok(verifierSurface.sidebarActivityUnpatchedSurfaceRe.test(derivedFixture));
+  assert.ok(verifierSurface.sidebarActivityPatchedSurfaceRe.test(derivedResult.content));
+  assert.equal(verifierSurface.sidebarActivityUnpatchedSurfaceRe.test(derivedResult.content), false);
+
   assert.ok(contract.DESKTOP_ASAR_PATCH_MARKERS.includes(sidebarMarker), sidebarMarker);
   assert.ok(verifyScriptSource.includes(`patchMarker('${sidebarMarker}')`));
 });
@@ -663,6 +681,29 @@ test("current Fast mode availability falls back after legacy patterns do not mat
     new RegExp(`n={fast:!0,ultrafast:!0}${escapeRegExp(marker)}`),
   );
   assert.doesNotThrow(() => Function(result261029.content));
+
+  // 26.1212: Rspack emits direct member calls (a.W(w)) instead of (0,i.W6)(f)
+  const serviceTierAccess261212Bundle =
+    "function B(e){g[5]!==w||g[6]!==S||g[7]!==_?(c=_&&!S&&null!=w?a.W(w):null,g[5]=w,g[6]=S,g[7]=_,g[8]=c):c=g[8];let C=c;" +
+    "return g[15]!==S||g[16]!==C?(m={serviceTierAccess:C,isLoading:S},g[15]=S,g[16]=C,g[18]=m):m=g[18],m}";
+  const result261212 = patchFastModeAvailability(
+    serviceTierAccess261212Bundle,
+    marker,
+  );
+  assert.equal(result261212.patched, true);
+  assert.match(
+    result261212.content,
+    new RegExp(`c={fast:!0,ultrafast:!0}${escapeRegExp(marker)}`),
+  );
+  assert.doesNotThrow(() => Function(result261212.content));
+  const fastModeUnpatchedRe = Function(
+    `"use strict";\n${verifyScriptSource.slice(
+      verifyScriptSource.indexOf("const fastModeUnpatchedSurfaceRe ="),
+      verifyScriptSource.indexOf("let codexMobileRemoteControlMfaEndpointSeen ="),
+    )}\nreturn fastModeUnpatchedSurfaceRe;`,
+  )();
+  assert.equal(fastModeUnpatchedRe.test(serviceTierAccess261212Bundle), true);
+  assert.equal(fastModeUnpatchedRe.test(result261212.content), false);
 });
 
 test("ultra reasoning effort stays available for models that already support max", () => {

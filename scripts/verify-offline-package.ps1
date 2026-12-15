@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$BuildMetadataPath = 'build-metadata.json',
     [string]$ConfigPath = 'config/offline-package.json',
@@ -1522,14 +1522,25 @@ const LEGACY_PLUGIN_RENDERER_PATCH_MARKERS = [
 ];
 // 26.1103 inlined the priority activity surface into an atom selector getter:
 // ({get:e})=>e(i.JW,"4039078146")&&"denied"!==e(a.EB).status
+// 26.1212 migrated that selector to a signal `derived$` atom:
+// (e,{get:t})=>e.derived$(null,()=>t(o.J,"4039078146")&&"denied"!==t(i.E).status)
 const sidebarActivityPatchedSurfaceRe = new RegExp(
-  `\\(\\{get:[A-Za-z_$][\\w$]*\\}\\)=>!0${escapeRegExp(SIDEBAR_ACTIVITY_VIEW_PATCH_MARKER)}&&` +
+  `(?:\\(\\{get:[A-Za-z_$][\\w$]*\\}\\)=>|\\(([A-Za-z_$][\\w$]*),\\{get:[A-Za-z_$][\\w$]*\\}\\)=>\\1\\.derived\\$\\(null,\\(\\)=>)!0${escapeRegExp(SIDEBAR_ACTIVITY_VIEW_PATCH_MARKER)}&&` +
     `(?:\x60denied\x60!==[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status|[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status!==\x60denied\x60|"denied"!==[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status|[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status!=="denied")`
 );
-const sidebarActivityUnpatchedSurfaceRe = new RegExp(
+const sidebarActivityUnpatchedLegacyRe = new RegExp(
   `\\(\\{get:(?<getParam>[A-Za-z_$][\\w$]*)\\}\\)=>(?<target>\\k<getParam>\\((?:[$\\w.]+|\\(0,[$\\w.]+\\)),[\x60"]4039078146[\x60"]\\))&&` +
     `(?<statusCheck>(?:\x60denied\x60!==\\k<getParam>\\([^()]+\\)\\.status|\\k<getParam>\\([^()]+\\)\\.status!==\x60denied\x60|"denied"!==\\k<getParam>\\([^()]+\\)\\.status|\\k<getParam>\\([^()]+\\)\\.status!=="denied"))`
 );
+const sidebarActivityUnpatchedDerivedRe = new RegExp(
+  `\\((?<scopeParam>[A-Za-z_$][\\w$]*),\\{get:(?<getParam>[A-Za-z_$][\\w$]*)\\}\\)=>\\k<scopeParam>\\.derived\\$\\(null,\\(\\)=>(?<target>\\k<getParam>\\((?:[$\\w.]+|\\(0,[$\\w.]+\\)),[\x60"]4039078146[\x60"]\\))&&` +
+    `(?<statusCheck>(?:\x60denied\x60!==\\k<getParam>\\([^()]+\\)\\.status|\\k<getParam>\\([^()]+\\)\\.status!==\x60denied\x60|"denied"!==\\k<getParam>\\([^()]+\\)\\.status|\\k<getParam>\\([^()]+\\)\\.status!=="denied"))`
+);
+const sidebarActivityUnpatchedSurfaceRe = {
+  test: value =>
+    sidebarActivityUnpatchedLegacyRe.test(value) ||
+    sidebarActivityUnpatchedDerivedRe.test(value),
+};
 const offlineNetworkModePatchedSurfaceRe = new RegExp(
   `([A-Za-z_$][\\w$]*)[=:]\\{defaultOptions:\\{` +
     'mutations:\\{networkMode:`always`' +
@@ -1789,7 +1800,7 @@ let ultraReasoningEffortPatched = false;
 let fastModeAuthPatched = false;
 const fastModeResiduals = [];
 const fastModeUnpatchedSurfaceRe =
-  /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)&&!([A-Za-z_$][\w$]*)&&(?:([A-Za-z_$][\w$]*)!=null|null!=([A-Za-z_$][\w$]*))\?(?:[A-Za-z_$][\w$]*|\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\))\((?:\4|\5)\):null(?=,)/;
+  /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)&&!([A-Za-z_$][\w$]*)&&(?:([A-Za-z_$][\w$]*)!=null|null!=([A-Za-z_$][\w$]*))\?(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?|\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\))\((?:\4|\5)\):null(?=,)/;
 let codexMobileRemoteControlMfaEndpointSeen = false;
 let codexMobileAuthReloginPatched = false;
 let defaultOnGateAtomPatched = false;
@@ -1973,7 +1984,7 @@ for (const entry of javaScriptEntries) {
   computerUseNodeReplNamespaceGroupSeen ||=
     content.includes('type:`namespace`,name:`node_repl`');
   computerUseNodeReplNamespaceGroupTopLevel ||=
-    /return(?:\s+[A-Za-z_$][\w$]*\?|\s*)(?:\(0,[A-Za-z_$][\w$.]*\)\(\{channel:[`"]tools[`"],tools:)?\[\{type:`namespace`,name:[A-Za-z_$][\w$.]*,description:[A-Za-z_$][\w$.]*,tools:[A-Za-z_$][\w$]*\},\.\.\.[A-Za-z_$][\w$]*,\{type:`namespace`,name:`node_repl`,description:`Node REPL tools for Computer Use\.`,tools:\[\{type:`function`,name:`js`[\s\S]{0,900}?\}\]\}\](?::[A-Za-z_$][\w$]*\.concat\(\[\{type:`function`,name:`js`|(?:\}\))?\/\*codex-offline:computer-use-node-repl-dynamic-tool\*\/)/.test(content);
+    /return(?:\s+[A-Za-z_$][\w$]*\?|\s*)(?:(?:\(0,[A-Za-z_$][\w$.]*\)|[A-Za-z_$][\w$.]*)\(\{channel:[`"]tools[`"],tools:)?\[\{type:`namespace`,name:[A-Za-z_$][\w$.]*,description:[A-Za-z_$][\w$.]*,tools:[A-Za-z_$][\w$]*\},\.\.\.[A-Za-z_$][\w$]*,\{type:`namespace`,name:`node_repl`,description:`Node REPL tools for Computer Use\.`,tools:\[\{type:`function`,name:`js`[\s\S]{0,900}?\}\]\}\](?::[A-Za-z_$][\w$]*\.concat\(\[\{type:`function`,name:`js`|(?:\}\))?\/\*codex-offline:computer-use-node-repl-dynamic-tool\*\/)/.test(content);
   computerUseNodeReplDynamicToolCallPatched ||=
     content.includes(COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_CALL_PATCH_MARKER) &&
     hasComputerUseNodeReplDynamicToolCallBridge(content) &&

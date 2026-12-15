@@ -937,24 +937,33 @@ function patchSidebarActivitySurface(content) {
   let patched = false;
   // 26.1103 inlined the priority activity surface into an atom selector getter:
   //   g=(0,r.un)(l.u,({get:e})=>e(i.JW,"4039078146")&&"denied"!==e(a.EB).status)
-  // while earlier versions used a function:
-  //   function PWa(){let e=Qv("4039078146"),t=Z(l_);return e&&t.status!==`denied`}
+  // 26.1212 migrated that selector to a signal `derived$` atom:
+  //   h=n.l(l.u,(e,{get:t})=>e.derived$(null,()=>t(o.J,"4039078146")&&"denied"!==t(i.E).status))
+  const statusCheck = getRef =>
+    `(?:\x60denied\x60!==${getRef}\\([^()]+\\)\\.status|${getRef}\\([^()]+\\)\\.status!==\x60denied\x60|"denied"!==${getRef}\\([^()]+\\)\\.status|${getRef}\\([^()]+\\)\\.status!=="denied")`;
   const sidebarPatchedSurfaceRe = new RegExp(
-    `\\(\\{get:[A-Za-z_$][\\w$]*\\}\\)=>!0${escapeRegExp(SIDEBAR_ACTIVITY_VIEW_PATCH_MARKER)}&&` +
-      `(?:\x60denied\x60!==[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status|[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status!==\x60denied\x60|"denied"!==[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status|[A-Za-z_$][\\w$]*\\([^()]+\\)\\.status!=="denied")`,
+    `(?:\\(\\{get:[A-Za-z_$][\\w$]*\\}\\)=>|\\(([A-Za-z_$][\\w$]*),\\{get:[A-Za-z_$][\\w$]*\\}\\)=>\\1\\.derived\\$\\(null,\\(\\)=>)!0${escapeRegExp(SIDEBAR_ACTIVITY_VIEW_PATCH_MARKER)}&&` +
+      statusCheck('[A-Za-z_$][\\w$]*'),
   );
-  const sidebarUnpatchedSurfaceRe = new RegExp(
-    `\\(\\{get:(?<getParam>[A-Za-z_$][\\w$]*)\\}\\)=>(?<target>\\k<getParam>\\((?:[$\\w.]+|\\(0,[$\\w.]+\\)),[\x60"]4039078146[\x60"]\\))&&` +
-      `(?<statusCheck>(?:\x60denied\x60!==\\k<getParam>\\([^()]+\\)\\.status|\\k<getParam>\\([^()]+\\)\\.status!==\x60denied\x60|"denied"!==\\k<getParam>\\([^()]+\\)\\.status|\\k<getParam>\\([^()]+\\)\\.status!=="denied"))`,
+  const sidebarUnpatchedLegacyRe = new RegExp(
+    `(?<prefix>\\(\\{get:(?<getParam>[A-Za-z_$][\\w$]*)\\}\\)=>)(?<target>\\k<getParam>\\((?:[$\\w.]+|\\(0,[$\\w.]+\\)),[\x60"]4039078146[\x60"]\\))&&` +
+      `(?<statusCheck>${statusCheck('\\k<getParam>')})`,
+  );
+  const sidebarUnpatchedDerivedRe = new RegExp(
+    `(?<prefix>\\((?<scopeParam>[A-Za-z_$][\\w$]*),\\{get:(?<getParam>[A-Za-z_$][\\w$]*)\\}\\)=>\\k<scopeParam>\\.derived\\$\\(null,\\(\\)=>)(?<target>\\k<getParam>\\((?:[$\\w.]+|\\(0,[$\\w.]+\\)),[\x60"]4039078146[\x60"]\\))&&` +
+      `(?<statusCheck>${statusCheck('\\k<getParam>')})`,
   );
   const sidebarAlreadyCorrect = sidebarPatchedSurfaceRe.test(next);
-  const sidebarSurfaceSeen =
-    sidebarAlreadyCorrect ||
-    (next.includes("4039078146") && sidebarUnpatchedSurfaceRe.test(next));
-  if (!sidebarAlreadyCorrect && sidebarSurfaceSeen) {
+  const matchedUnpatchedRe = next.includes("4039078146")
+    ? (sidebarUnpatchedLegacyRe.test(next)
+      ? sidebarUnpatchedLegacyRe
+      : (sidebarUnpatchedDerivedRe.test(next) ? sidebarUnpatchedDerivedRe : null))
+    : null;
+  const sidebarSurfaceSeen = sidebarAlreadyCorrect || matchedUnpatchedRe !== null;
+  if (!sidebarAlreadyCorrect && matchedUnpatchedRe !== null) {
     next = next.replace(
-      sidebarUnpatchedSurfaceRe,
-      `({get:$<getParam>})=>!0${SIDEBAR_ACTIVITY_VIEW_PATCH_MARKER}&&$<statusCheck>`,
+      matchedUnpatchedRe,
+      `$<prefix>!0${SIDEBAR_ACTIVITY_VIEW_PATCH_MARKER}&&$<statusCheck>`,
     );
     patched = true;
   }
@@ -1024,10 +1033,12 @@ function patchWorkspaceDependenciesSettingsGate(
 
   // 26.1117 evaluates the gate inside the settings panel component instead of
   // at module scope: the gate-id module export (mapped to `3026692602`) is read
-  // through a hook call `(0,<hook>)(<eXbvAlias>.D)` and combined with the host
-  // via wi(host, gate), where any truthy gate enables the surface. Force those
-  // hook evaluations on; the module-id alias is minified, so first prove this
-  // file maps the alias's `D` export to the workspace-dependencies gate id.
+  // through a hook call `(0,<hook>)(<eXbvAlias>.D)` (or direct member call
+  // `<hook>(<eXbvAlias>.D)` in 26.1212 Rspack) and combined with the host via
+  // wi(host, gate), where any truthy gate enables the surface. Force those
+  // hook evaluations on; the module-id alias and require param are minified, so
+  // first prove this file maps the alias's `D` export to the
+  // workspace-dependencies gate id.
   if (!/\{D:[`"]3026692602[`"]\}/.test(content)) {
     return {
       content,
@@ -1038,11 +1049,11 @@ function patchWorkspaceDependenciesSettingsGate(
   }
   let hookNext = content;
   let hookPatched = false;
-  const eXbvImportRe = /(?:var |,|let )([A-Za-z_$][\w$]*)=n\("eXbv"\)/g;
+  const eXbvImportRe = /(?:var |,|let )([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\("eXbv"\)/g;
   let eXbvImport;
   while ((eXbvImport = eXbvImportRe.exec(content)) !== null) {
     const gateHookCallRe = new RegExp(
-      `\\(0,[A-Za-z_$][\\w$.]*\\)\\(${escapeRegExp(eXbvImport[1])}\\.D\\)`,
+      `(?:\\(0,[A-Za-z_$][\\w$.]*\\)|[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*)\\(${escapeRegExp(eXbvImport[1])}\\.D\\)`,
       'g',
     );
     if (gateHookCallRe.test(hookNext)) {
@@ -1148,7 +1159,7 @@ function patchFastModeAvailability(content, patchMarker) {
   if (next !== content) return { content: next, patched: true };
 
   const serviceTierAccessRe =
-    /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)&&!([A-Za-z_$][\w$]*)&&(?:([A-Za-z_$][\w$]*)!=null|null!=([A-Za-z_$][\w$]*))\?(?:[A-Za-z_$][\w$]*|\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\))\((?:\4|\5)\):null(?=,)/;
+    /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)&&!([A-Za-z_$][\w$]*)&&(?:([A-Za-z_$][\w$]*)!=null|null!=([A-Za-z_$][\w$]*))\?(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?|\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\))\((?:\4|\5)\):null(?=,)/;
   next = content.replace(
     serviceTierAccessRe,
     (_match, target) => `${target}={fast:!0,ultrafast:!0}${patchMarker}`,
@@ -1195,7 +1206,7 @@ function patchModelDisplayNameFallback(content) {
   const formatterMatch = displayNameMatch
     ? functionContent.match(
       new RegExp(
-        `(?:let\\s+)?[A-Za-z_$][\\w$]*=(?:\\(0,([A-Za-z_$][\\w$.]*)\\)|([A-Za-z_$][\\w$]*))\\(` +
+        `(?:let\\s+)?[A-Za-z_$][\\w$]*=(?:\\(0,([A-Za-z_$][\\w$.]*)\\)|([A-Za-z_$][\\w$.]*))\\(` +
         `${displayNameMatch[1]}(?:,|\\))`,
       ),
     )
@@ -2452,10 +2463,11 @@ try {
   // 26.1201 removed the `supportsNamespaces` fallback and returns the top-level
   // namespace array unconditionally using `eagerToolNames`/`deferredToolNames`.
   // 26.1209 passes that namespace array through the app-context validator:
-  // `return(0,X.p)({channel:"tools",tools:[...]})`; the wrapper is captured and
-  // must be closed right after the array, otherwise the match is rejected.
+  // `return(0,X.p)({channel:"tools",tools:[...]})`; 26.1212 Rspack emits direct
+  // member calls (`return r.p({channel:"tools",tools:[...]})`). The wrapper is
+  // captured and must be closed right after the array, otherwise the match is rejected.
   const COMPUTER_USE_NODE_REPL_DYNAMIC_TOOLS_TOP_LEVEL_RE =
-    /(?<collection>[A-Za-z_$][\w$]*)\.map\((?<item>[A-Za-z_$][\w$]*)=>\(\{type:[`"]function[`"],\.\.\.\k<item>,\.\.\.(?<deferLoadingGuard>(?<supportsNamespaces>[A-Za-z_$][\w$]*)&&[^?]+|![A-Za-z_$][\w$]*\.has\(\k<item>\.name\)\|\|[A-Za-z_$][\w$]*\.includes\(\k<item>\.name\))\?\{deferLoading:!0\}:\{\}\}\)\);return(?:\s+\k<supportsNamespaces>\?|\s*(?!\k<supportsNamespaces>\?))(?<toolsWrapperOpen>\(0,[A-Za-z_$][\w$.]*\)\(\{channel:[`"]tools[`"],tools:)?\[\{type:[`"]namespace[`"],name:(?<appNamespace>[A-Za-z_$][\w$.]*),description:(?<appDescription>[A-Za-z_$][\w$.]*),tools:(?<functionTools>[A-Za-z_$][\w$]*)\},\.\.\.(?<namespaceGroups>[A-Za-z_$][\w$]*)\](?::(?<fallbackTools>[A-Za-z_$][\w$]*))?(?<toolsWrapperClose>\}\))?(?:$|(?=[};]))/;
+    /(?<collection>[A-Za-z_$][\w$]*)\.map\((?<item>[A-Za-z_$][\w$]*)=>\(\{type:[`"]function[`"],\.\.\.\k<item>,\.\.\.(?<deferLoadingGuard>(?<supportsNamespaces>[A-Za-z_$][\w$]*)&&[^?]+|![A-Za-z_$][\w$]*\.has\(\k<item>\.name\)\|\|[A-Za-z_$][\w$]*\.includes\(\k<item>\.name\))\?\{deferLoading:!0\}:\{\}\}\)\);return(?:\s+\k<supportsNamespaces>\?|\s*(?!\k<supportsNamespaces>\?))(?<toolsWrapperOpen>(?:\(0,[A-Za-z_$][\w$.]*\)|[A-Za-z_$][\w$.]*)\(\{channel:[`"]tools[`"],tools:)?\[\{type:[`"]namespace[`"],name:(?<appNamespace>[A-Za-z_$][\w$.]*),description:(?<appDescription>[A-Za-z_$][\w$.]*),tools:(?<functionTools>[A-Za-z_$][\w$]*)\},\.\.\.(?<namespaceGroups>[A-Za-z_$][\w$]*)\](?::(?<fallbackTools>[A-Za-z_$][\w$]*))?(?<toolsWrapperClose>\}\))?(?:$|(?=[};]))/;
   // 26.924 destructures the handler options inside the body and no longer
   // receives a queryClient.
   // 26.928 always destructures `transport` and lets the mcp `codex_app`
@@ -2620,12 +2632,15 @@ try {
       `[{type:\`namespace\`,name:${appNamespace},` +
       `description:${appDescription},tools:${functionTools}},` +
       `...${namespaceGroups},${COMPUTER_USE_NODE_REPL_NAMESPACE_GROUP_SPEC}]`;
+    const toolsWrapperPrefix = toolsWrapperOpen
+      ? (toolsWrapperOpen.startsWith('(') ? toolsWrapperOpen : ` ${toolsWrapperOpen}`)
+      : '';
     return (
       `${collection}.map(${item}=>({type:\`function\`,...${item},` +
       `...${deferLoadingGuard}?{deferLoading:!0}:{}}));` +
       (supportsNamespaces
         ? `return ${supportsNamespaces}?${namespaceArray}:${fallbackTools}.concat([${COMPUTER_USE_NODE_REPL_NAMESPACE_TOOL_SPEC}])`
-        : `return${toolsWrapperOpen ?? ''}${namespaceArray}${toolsWrapperClose ?? ''}`) +
+        : `return${toolsWrapperPrefix}${namespaceArray}${toolsWrapperClose ?? ''}`) +
       COMPUTER_USE_NODE_REPL_DYNAMIC_TOOL_PATCH_MARKER
     );
   }
@@ -2673,8 +2688,9 @@ try {
   // sequencing; an upstream rewrite still fails closed.
   // 26.1103 bundles this as an anonymous async generator expression without
   // an identifier before the parameter list.
+  // 26.1212 passes `coalesce:!1` in the `thread/list` request options.
   const ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE =
-    /async function\*(?<fn>[A-Za-z_$][\w$]*)?\((?<client>[A-Za-z_$][\w$]*),(?<host>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{let (?<send>[A-Za-z_$][\w$]*)=(?:(?:\(0,)?(?<sendFn>[A-Za-z_$][\w$.]*)\)?)\(\k<client>,\k<host>\),(?<seen>[A-Za-z_$][\w$]*)=new Set,(?<cursor>[A-Za-z_$][\w$]*)=null;do\{\k<signal>\.throwIfAborted\(\);let (?<page>[A-Za-z_$][\w$]*)=await \k<send>\.sendRequest\([`"]thread\/list[`"],\{archived:!0,cursor:\k<cursor>,limit:100,modelProviders:null,sortKey:[`"]updated_at[`"],sourceKinds:(?<sourceKinds>[A-Za-z_$][\w$.]*),useStateDbOnly:!0\},\{priority:[`"]background[`"],source:[`"]thread_list[`"]\}\);if\(\k<signal>\.throwIfAborted\(\),yield (?<yieldExpr>\k<page>\.data|async function\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)\{let [A-Za-z_$][\w$]*=await (?:\(0,)?[A-Za-z_$][\w$.]*\)?\([A-Za-z_$][\w$]*\.map\([A-Za-z_$][\w$.]*\),[A-Za-z_$][\w$]*\);return [A-Za-z_$][\w$]*\.map\(\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)=>\(\{\.\.\.[A-Za-z_$][\w$]*,formattedTitle:[A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\}\)\)\}\(\k<page>\.data,\k<signal>\)),(?:(?:\k<cursor>=\k<page>\.nextCursor,\k<cursor>!=null|\k<cursor>=\k<page>\.nextCursor,null!=\k<cursor>|null!=\(\k<cursor>=\k<page>\.nextCursor\))&&\k<seen>\.has\(\k<cursor>\)\))throw Error\([`"]App Server repeated an archived thread list cursor[`"]\);(?:\k<cursor>!=null|null!=\k<cursor>)&&\k<seen>\.add\(\k<cursor>\)\}while\((?:\k<cursor>!=null|null!=\k<cursor>)\)\}/;
+    /async function\*(?<fn>[A-Za-z_$][\w$]*)?\((?<client>[A-Za-z_$][\w$]*),(?<host>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{let (?<send>[A-Za-z_$][\w$]*)=(?:(?:\(0,)?(?<sendFn>[A-Za-z_$][\w$.]*)\)?)\(\k<client>,\k<host>\),(?<seen>[A-Za-z_$][\w$]*)=new Set,(?<cursor>[A-Za-z_$][\w$]*)=null;do\{\k<signal>\.throwIfAborted\(\);let (?<page>[A-Za-z_$][\w$]*)=await \k<send>\.sendRequest\([`"]thread\/list[`"],\{archived:!0,cursor:\k<cursor>,limit:100,modelProviders:null,sortKey:[`"]updated_at[`"],sourceKinds:(?<sourceKinds>[A-Za-z_$][\w$.]*),useStateDbOnly:!0\},(?<requestOptions>\{priority:[`"]background[`"],source:[`"]thread_list[`"](?:,coalesce:!1)?\})\);if\(\k<signal>\.throwIfAborted\(\),yield (?<yieldExpr>\k<page>\.data|async function\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)\{let [A-Za-z_$][\w$]*=await (?:\(0,)?[A-Za-z_$][\w$.]*\)?\([A-Za-z_$][\w$]*\.map\([A-Za-z_$][\w$.]*\),[A-Za-z_$][\w$]*\);return [A-Za-z_$][\w$]*\.map\(\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)=>\(\{\.\.\.[A-Za-z_$][\w$]*,formattedTitle:[A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\}\)\)\}\(\k<page>\.data,\k<signal>\)),(?:(?:\k<cursor>=\k<page>\.nextCursor,\k<cursor>!=null|\k<cursor>=\k<page>\.nextCursor,null!=\k<cursor>|null!=\(\k<cursor>=\k<page>\.nextCursor\))&&\k<seen>\.has\(\k<cursor>\)\))throw Error\([`"]App Server repeated an archived thread list cursor[`"]\);(?:\k<cursor>!=null|null!=\k<cursor>)&&\k<seen>\.add\(\k<cursor>\)\}while\((?:\k<cursor>!=null|null!=\k<cursor>)\)\}/;
   function archivedThreadsReturnExpression(archived, failed, threads) {
     return `${archived}?(${failed}&&${threads}.length===0?` +
       `(globalThis.__codexOfflineArchivedThreadsCache??${threads}):` +
@@ -2684,7 +2700,7 @@ try {
     let next = content.replace(
         ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE,
         (_match, ...args) => {
-          const { fn, client, host, signal, send, sendFn, seen, cursor, page, sourceKinds, yieldExpr } =
+          const { fn, client, host, signal, send, sendFn, seen, cursor, page, sourceKinds, requestOptions, yieldExpr } =
             args.at(-1);
           const failed = '_codexOfflineArchiveListFailed';
           const threads = '_codexOfflineArchivedThreads';
@@ -2701,7 +2717,7 @@ try {
             `try{do{${signal}.throwIfAborted();let ${page}=await ${send}.sendRequest(` +
             `\`thread/list\`,{archived:!0,cursor:${cursor},limit:100,modelProviders:null,` +
             `sortKey:\`updated_at\`,sourceKinds:${sourceKinds},useStateDbOnly:!0},` +
-            `{priority:\`background\`,source:\`thread_list\`});` +
+            `${requestOptions});` +
             `${signal}.throwIfAborted();let ${pageData}=await (${yieldExpr});` +
             `${threads}.push(...${pageData});yield ${pageData};` +
             `if(${cursor}=${page}.nextCursor,` +

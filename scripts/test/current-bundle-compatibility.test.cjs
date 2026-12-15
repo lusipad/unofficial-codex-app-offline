@@ -1396,6 +1396,35 @@ test("26.1209 dynamic tools expose node_repl through the app-context tools valid
   // An unclosed or differently-shaped wrapper must fail closed.
   const unclosed = fixture1209.replace("...i]})}", "...i],extra:1})}");
   assert.equal(patchComputerUseNodeReplDynamicTools(unclosed).patched, false);
+
+  // 26.1212.4238.0: Rspack emits direct member call `return r.p({channel:"tools",tools:[...]})`.
+  const fixture1212 =
+    'function o({tools:e,eagerToolNames:t,deferredToolNames:n,additionalNamespaces:i}){' +
+    'let a=e.map(e=>({type:"function",...e,...!t.has(e.name)||n.includes(e.name)?{deferLoading:!0}:{}}));' +
+    'return r.p({channel:"tools",tools:[{type:"namespace",name:s.P,description:s.l,tools:a},...i]})}n.d(t,{N:()=>o})';
+  const patched1212 = patchComputerUseNodeReplDynamicTools(fixture1212);
+  assert.equal(patched1212.patched, true);
+  assert.match(patched1212.content, /return r\.p\(\{channel:"tools",tools:\[\{type:`namespace`/);
+  const seenChannels1212 = [];
+  const built1212 = Function(
+    "r",
+    "s",
+    `"use strict";let exported;const n={d:(_t,m)=>{exported=m.N()}};const t={};${patched1212.content};return exported;`,
+  )(
+    { p: (input) => { seenChannels1212.push(input.channel); return input.tools; } },
+    { P: "codex_app", l: "Tools provided by the Codex app." },
+  )({
+    tools: [{ name: "sample_tool" }],
+    eagerToolNames: new Set(["sample_tool"]),
+    deferredToolNames: [],
+    additionalNamespaces: [{ type: "namespace", name: "plugin_ns", description: "p", tools: [] }],
+  });
+  assert.deepEqual(seenChannels1212, ["tools"]);
+  assert.deepEqual(built1212.map((entry) => entry.name), ["codex_app", "plugin_ns", "node_repl"]);
+  assert.equal(built1212[2].tools[0].name, "js");
+  const verified1212 = evaluateVerifier(patched1212.content);
+  assert.equal(verified1212.computerUseNodeReplDynamicToolPatched, true);
+  assert.equal(verified1212.computerUseNodeReplNamespaceGroupTopLevel, true);
 });
 
 test("26.1209 show-settings native upstream implementation satisfies the settings handler check", () => {
@@ -1718,6 +1747,54 @@ test("26.1123 archived thread generator preserves async formattedTitle IIFE and 
       { id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" },
       { id: "b", title: "Beta", formattedTitle: "FMT:Beta" },
     ]],
+  );
+});
+
+test("26.1212 archived thread generator accepts coalesce:!1 request options and direct member calls", async (t) => {
+  const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
+  const fixture261212 =
+    'return async function*(e,t,r){let s=S.V(e,t),n=new Set,a=null;do{r.throwIfAborted();' +
+    'let e=await s.sendRequest("thread/list",{archived:!0,cursor:a,limit:100,modelProviders:null,' +
+    'sortKey:"updated_at",sourceKinds:j.vy,useStateDbOnly:!0},{priority:"background",source:"thread_list",coalesce:!1});' +
+    'if(r.throwIfAborted(),yield async function(e,t){let r=await eF.k(e.map(eI),t);' +
+    'return e.map((e,t)=>({...e,formattedTitle:r[t]}))}(e.data,r),null!=(a=e.nextCursor)&&n.has(a))' +
+    'throw Error("App Server repeated an archived thread list cursor");null!=a&&n.add(a)}while(null!=a)}';
+  const result = patchArchivedThreadsPartialList(fixture261212);
+  assert.equal(result.patched, true);
+  assert.ok(result.content.includes('{priority:"background",source:"thread_list",coalesce:!1}'));
+  assert.match(result.content, /\/\*codex-offline:archived-threads-partial-list\*\/\/\*codex-offline:archived-threads-cache-fallback\*\/$/);
+  t.after(() => { delete globalThis.__codexOfflineArchivedThreadsCache; });
+  delete globalThis.__codexOfflineArchivedThreadsCache;
+
+  const seenOptions = [];
+  const runGenerator = async (pages) => {
+    let request = 0;
+    const S = {
+      V: () => ({
+        sendRequest: async (_method, _params, opts) => {
+          seenOptions.push(opts);
+          const next = pages[request++];
+          if (next instanceof Error) throw next;
+          return next;
+        },
+      }),
+    };
+    const eF = { k: async (titles) => titles.map((title) => `FMT:${title}`) };
+    const eI = (item) => item.title;
+    const j = { vy: [] };
+    const genFn = Function("S", "j", "eF", "eI", `"use strict";${result.content}`)(S, j, eF, eI);
+    const yielded = [];
+    for await (const chunk of genFn(null, "local", new AbortController().signal)) yielded.push(chunk);
+    return yielded;
+  };
+  assert.deepEqual(
+    await runGenerator([{ data: [{ id: "a", title: "Alpha" }], nextCursor: null }]),
+    [[{ id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" }]],
+  );
+  assert.deepEqual(seenOptions, [{ priority: "background", source: "thread_list", coalesce: false }]);
+  assert.deepEqual(
+    await runGenerator([new Error("app-server down")]),
+    [[{ id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" }]],
   );
 });
 
@@ -2085,6 +2162,25 @@ test("26.1117 Workspace Dependencies forces the in-component gate hook call", ()
   assert.ok(
     result.content.includes(
       "w=!0/*codex-offline:workspace-dependencies-settings*/;",
+    ),
+  );
+
+  // 26.1212: non-`n` require param (`t("eXbv")`) and direct member hook call (`ez.Z(A.D)`).
+  const fixture1212 =
+    'settings.agent.dependencies.enabled.description;' +
+    'eXbv(e,n,t){t.d(n,{},{D:"3026692602"})},' +
+    'uTDl(e,n,t){var A=t("eXbv"),S=t("Z0Sb");' +
+    'function eV(e){let k=ez.Z(A.D);' +
+    'n=ea.w(w,k)}}';
+  const result1212 = patchWorkspaceDependenciesSettingsGate(
+    fixture1212,
+    "/*codex-offline:workspace-dependencies-settings*/",
+    "/*codex-offline:renderer-known-statsig-gates*/",
+  );
+  assert.equal(result1212.patched, true);
+  assert.ok(
+    result1212.content.includes(
+      "k=!0/*codex-offline:workspace-dependencies-settings*/;",
     ),
   );
 });

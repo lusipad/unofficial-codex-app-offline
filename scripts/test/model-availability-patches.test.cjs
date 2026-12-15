@@ -169,6 +169,20 @@ test("asar model-label patch replaces Custom with the existing ID formatter", ()
         "function y(){}",
       expected: "else if(p)t=(0,d.K)(p)/*codex-offline:model-id-display-name-fallback*/",
     },
+    {
+      // 26.1212: Rspack emits direct member formatter call `d.K(p,{stripGptPrefix:w})`.
+      source:
+        "function u(e){let a,t,r,n,i,g=(0,l.c)(14)," +
+        "{model:m,displayName:p,labelClassName:f,serviceTierIconKind:y," +
+        "stripGptPrefix:b}=e,h=void 0===y?null:y,w=void 0!==b&&b;" +
+        "if(null!=p){let e;g[0]!==p||g[1]!==w?" +
+        "(e=d.K(p,{stripGptPrefix:w}),g[0]=p,g[1]=w,g[2]=e):e=g[2],a=e}" +
+        'else if(m){let e;g[3]===Symbol.for("react.memo_cache_sentinel")?' +
+        '(e=(0,o.jsx)(c.A,{id:"composer.mode.local.model.custom",' +
+        'defaultMessage:"Custom"}),g[3]=e):e=g[3],a=e}else a=m;return a}' +
+        "function y(){}",
+      expected: "else if(m)a=d.K(m)/*codex-offline:model-id-display-name-fallback*/",
+    },
   ];
 
   for (const fixture of fixtures) {

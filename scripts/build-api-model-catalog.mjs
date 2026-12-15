@@ -33,7 +33,7 @@ const ASTRA_CATALOG_SHA256 =
 // way, so a model can never silently drop out of the published catalog.
 const REQUIRED_LATEST_SLUGS = Object.freeze(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"]);
 const DEEPSEEK_CATALOG_SHA256 =
-  "b97bf97e8226dee76bcfc9dcc503e11ef96cd2ca56371acd30f1f54c2f0396bb";
+  "a152c463c488b77098baa612266ce803d39c9f83d19d25788855328fcffb5c12";
 
 const GPT_56_SLUGS = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"];
 const GPT_56_UPSTREAM_MULTI_AGENT_VERSIONS = Object.freeze({

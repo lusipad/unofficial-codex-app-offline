@@ -2,7 +2,7 @@
 
 <!-- 由 scripts/offline-feature-probe.mjs --promote 生成，请勿手工编辑；不可见原因在 scripts/offline-feature-expectations.json 中维护。 -->
 
-本清单在 **26.1209.2770.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
+本清单在 **26.1212.4238.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
 
 - ✅ 离线可用：设置中可见。
 - — 离线不可见：「说明」列给出原因。
@@ -29,6 +29,7 @@
 | 分析 (`analytics`) | — | 需要 ChatGPT 企业/团队工作区 |
 | 消费者使用情况分析（内部） (`consumer-view`) | — | OpenAI 内部页面 |
 | 代码审查用量 (`usage-code-review`) | — | 需要 ChatGPT 账号计划 |
+| 受信任访问 (`trusted-access`) | — | ChatGPT 账号功能 |
 
 ## 应用
 

@@ -189,6 +189,14 @@ test("patchFastModeChunk enables Fast mode serviceTierAccess hook", () => {
   const patched261029 = patchFastModeChunk(sample261029);
   assert.ok(patched261029.includes("n={fast:!0,ultrafast:!0},u[3]=f"));
   assert.equal(patchFastModeChunk(patched261029), patched261029);
+
+  // 26.1212: Rspack emits direct member calls (a.W(w))
+  const sample261212 =
+    "g[5]!==w||g[6]!==S||g[7]!==_?(c=_&&!S&&null!=w?a.W(w):null,g[5]=w,g[6]=S,g[7]=_,g[8]=c):c=g[8];let C=c;" +
+    "return g[15]!==S||g[16]!==C?(m={serviceTierAccess:C,isLoading:S},g[15]=S,g[16]=C,g[18]=m):m=g[18],m";
+  const patched261212 = patchFastModeChunk(sample261212);
+  assert.ok(patched261212.includes("c={fast:!0,ultrafast:!0},g[5]=w"));
+  assert.equal(patchFastModeChunk(patched261212), patched261212);
 });
 
 test("26.1120 Rspack async asset paths, relative imports, and runtime publicPath are patched", () => {
