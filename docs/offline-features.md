@@ -2,7 +2,7 @@
 
 <!-- 由 scripts/offline-feature-probe.mjs --promote 生成，请勿手工编辑；不可见原因在 scripts/offline-feature-expectations.json 中维护。 -->
 
-本清单在 **26.1212.4238.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
+本清单在 **26.1215.2850.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
 
 - ✅ 离线可用：设置中可见。
 - — 离线不可见：「说明」列给出原因。
@@ -19,6 +19,7 @@
 
 | 设置项 | 离线可见 | 说明 |
 | --- | --- | --- |
+| 电话 (`phone`) | — | ChatGPT 账号功能 |
 | 账户安全与登录 (`security`) | — | 上游当前对所有用户隐藏 |
 | 账户 (`account`) | — | 需要登录 ChatGPT 账号 |
 | 家长控制 (`parental-controls`) | — | ChatGPT 账号功能 |
@@ -26,6 +27,7 @@
 | 安全 (`safety`) | — | ChatGPT 账号功能 |
 | 使用情况和计费 (`usage`) | — | 需要 ChatGPT 账号的额度信息 |
 | 账单 (`billing`) | — | 上游当前对所有用户隐藏 |
+| 福利 (`benefits`) | — | ChatGPT 账号功能 |
 | 分析 (`analytics`) | — | 需要 ChatGPT 企业/团队工作区 |
 | 消费者使用情况分析（内部） (`consumer-view`) | — | OpenAI 内部页面 |
 | 代码审查用量 (`usage-code-review`) | — | 需要 ChatGPT 账号计划 |
@@ -56,12 +58,6 @@
 | 广告设置 (`ads-controls`) | — | ChatGPT 账号功能 |
 | 设备存储 (`storage`) | ✅ |  |
 | 协议 (`agreements`) | — | 需要登录 ChatGPT 账号 |
-
-## 团队
-
-| 设置项 | 离线可见 | 说明 |
-| --- | --- | --- |
-| 团队 (`teams`) | — | 需要 ChatGPT 工作区账号 |
 
 ## 集成
 

@@ -1461,7 +1461,7 @@ const APP_SERVER_SANDBOX_OVERRIDE = '`-c`,`windows.sandbox=\'unelevated\'`,`app-
 const APP_SERVER_SANDBOX_OVERRIDE_DQ = '"-c","windows.sandbox=\'unelevated\'","app-server","--analytics-default-enabled"';
 const NODE_REPL_FEATURE_ENABLED_PATCH_MARKER = patchMarker('/*codex-offline:node-repl-feature-enabled*/');
 const NODE_REPL_FEATURE_CONFIG_CURRENT_DISABLED_RE =
-  /[A-Za-z_$][\w$]*=\{(?=[\s\S]{0,120}include_permissions_instructions:!1,)[\s\S]{0,800}?["']features\.js_repl["']:\s*!1[\s\S]{0,500}?web_search:(?:`disabled`|"disabled")\}(?=[,;)\]])/;
+  /[A-Za-z_$][\w$]*=\{(?:(?=[\s\S]{0,120}include_permissions_instructions:!1,)|(?=[\s\S]{0,120}apps:\{_default:\{enabled:!1,destructive_enabled:!1,open_world_enabled:!1\}\},[\s\S]{0,1600}?web_search:(?:`disabled`|"disabled")\},[A-Za-z_$][\w$]*=\{\.\.\.[A-Za-z_$][\w$]*,include_permissions_instructions:!1[,}]))[\s\S]{0,800}?["']features\.js_repl["']:\s*!1[\s\S]{0,1200}?web_search:(?:`disabled`|"disabled")\}(?=[,;)\]])/;
 const NODE_REPL_DISABLE_SANDBOX_PATCH_MARKER =
   patchMarker('/*codex-offline:node-repl-disable-sandbox*/');
 const NODE_REPL_TOOL_SEARCH_FEATURE_PATCH_MARKER =
@@ -1469,7 +1469,7 @@ const NODE_REPL_TOOL_SEARCH_FEATURE_PATCH_MARKER =
 const COMPUTER_USE_RESOURCE_RUNTIME_PATHS_PATCH_MARKER =
   patchMarker('/*codex-offline:computer-use-resource-runtime-paths*/');
 const COMPUTER_USE_CANONICAL_RUNTIME_PATHS_PATCHED_RE =
-  /(?:async )?function [A-Za-z_$][\w$]*\(\{codexHome:[^}]+,env:[^}]+\}\)\{[\s\S]*?(?:source\.type===`local`|source\.type==="local"|`local`===[^)]+\.source\.type|"local"===[^)]+\.source\.type)[\s\S]*?(?:return [A-Za-z_$][\w$]*\(\{codexHome:[^}]+pathExists:[A-Za-z_$][\w$]*\}\);?\}?return [A-Za-z_$][\w$]*\(\{env:[^}]+pathExists:[A-Za-z_$][\w$]*\}\)|return [A-Za-z_$][\w$]*&&![A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\?\.trim\(\)&&await [A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\),[A-Za-z_$][\w$]*\(\{codexHome:[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*:null,env:[A-Za-z_$][\w$]*,pathExists:[A-Za-z_$][\w$]*\}\))\}\/\*codex-offline:computer-use-resource-runtime-paths\*\//;
+  /(?:async )?function(?: [A-Za-z_$][\w$]*)?\(\{codexHome:[^}]+(?:,env:[^}]+)?\}\)\{[\s\S]*?(?:source\.type===`local`|source\.type==="local"|`local`===[^)]+\.source\.type|"local"===[^)]+\.source\.type)[\s\S]*?(?:return [A-Za-z_$][\w$]*\(\{codexHome:[^}]+pathExists:[A-Za-z_$][\w$]*\}\);?\}?return [A-Za-z_$][\w$]*\(\{env:[^}]+pathExists:[A-Za-z_$][\w$]*\}\)|return [A-Za-z_$][\w$]*&&![A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\?\.trim\(\)&&await [A-Za-z_$][\w$.]*\([A-Za-z_$][\w$]*\),[A-Za-z_$][\w$.]*\((?:\{codexHome:[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*:null,env:[A-Za-z_$][\w$]*,pathExists:[A-Za-z_$][\w$]*\}|[A-Za-z_$][\w$]*\?[A-Za-z_$][\w$]*:null,[A-Za-z_$][\w$]*)\))\}\/\*codex-offline:computer-use-resource-runtime-paths\*\//;
 const COMPUTER_USE_INPUT_SKILL_PATCH_MARKER =
   patchMarker('/*codex-offline:computer-use-input-skill*/');
 const COMPUTER_USE_THREAD_START_TOOL_SEARCH_PATCH_MARKER =

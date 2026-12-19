@@ -455,7 +455,7 @@ class ReadStateTarget extends RpcTarget {
 class StorageTarget extends RpcTarget {
   private atoms = new Map<string, any>();
   private globalState = new Map<string, any>();
-  private queue: any = null;
+  private queue: { revision: number; value: Record<string, any> } = { revision: 0, value: {} };
 
   open() {
     return {
@@ -478,7 +478,10 @@ class StorageTarget extends RpcTarget {
     return { status: "committed" };
   }
   async commitQueue(_expected: any, next: any) {
-    this.queue = next;
+    this.queue = {
+      revision: this.queue.revision + 1,
+      value: next ?? {},
+    };
     return { status: "committed" };
   }
 }
@@ -681,6 +684,12 @@ class LocksTarget extends RpcTarget {
   }
 }
 
+class ImagesTarget extends RpcTarget {
+  register() {
+    return new DisposableLease();
+  }
+}
+
 class AdmitHostTarget extends RpcTarget {
   private subServices: any;
   constructor(opts: { codexHome: string; workspaceDir: string }) {
@@ -695,6 +704,7 @@ class AdmitHostTarget extends RpcTarget {
       preparation: new PreparationTarget(),
       execution: new ExecutionTarget(),
       locks: new LocksTarget(),
+      images: new ImagesTarget(),
     };
   }
 

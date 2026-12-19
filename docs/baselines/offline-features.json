@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "26.1212.4238.0",
+  "version": "26.1215.2850.0",
   "mode": "api-key",
   "groups": [
     {
@@ -17,6 +17,12 @@
     {
       "key": "account",
       "sections": [
+        {
+          "slug": "phone",
+          "visible": false,
+          "label": "电话",
+          "reason": "ChatGPT 账号功能"
+        },
         {
           "slug": "security",
           "visible": false,
@@ -58,6 +64,12 @@
           "visible": false,
           "label": "账单",
           "reason": "上游当前对所有用户隐藏"
+        },
+        {
+          "slug": "benefits",
+          "visible": false,
+          "label": "福利",
+          "reason": "ChatGPT 账号功能"
         },
         {
           "slug": "analytics",
@@ -188,17 +200,6 @@
           "visible": false,
           "label": "协议",
           "reason": "需要登录 ChatGPT 账号"
-        }
-      ]
-    },
-    {
-      "key": "teams",
-      "sections": [
-        {
-          "slug": "teams",
-          "visible": false,
-          "label": "团队",
-          "reason": "需要 ChatGPT 工作区账号"
         }
       ]
     },

@@ -39,6 +39,10 @@
       "label": "个人资料",
       "reason": "需要 ChatGPT 账号资料"
     },
+    "phone": {
+      "label": "电话",
+      "reason": "ChatGPT 账号功能"
+    },
     "security": {
       "label": "账户安全与登录",
       "reason": "上游当前对所有用户隐藏"
@@ -78,6 +82,10 @@
     "billing": {
       "label": "账单",
       "reason": "上游当前对所有用户隐藏"
+    },
+    "benefits": {
+      "label": "福利",
+      "reason": "ChatGPT 账号功能"
     },
     "analytics": {
       "label": "分析",

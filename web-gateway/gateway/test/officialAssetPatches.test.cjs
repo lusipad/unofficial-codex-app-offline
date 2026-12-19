@@ -238,6 +238,31 @@ test("26.1120 Rspack connect-app-host shapes (object method and anonymous IIFE) 
   assert.equal(warn2.length, 0);
   assert.ok(!res2.includes("new MessageChannel"));
   assert.ok(res2.includes("y=v.use(function(){return{services:Promise.resolve("));
+
+  // 26.1215: Incompatible desktop RPC level guard + telemetry.then + DisposableStack
+  const shape261215Named =
+    'function s(e){if(null==h.a)throw Error("Incompatible desktop RPC level");' +
+    'let{port1:t,port2:i}=new MessageChannel;' +
+    'return window.postMessage({type:"connect-app-host",port:i},window.location.origin,[i]),(0,n.a)(t,e??{services:null},void 0)}';
+  const { result: res3, warnings: warn3 } = captureWarns(() =>
+    patchOfficialAsset("/official/assets/async/250993.ba72cdaef8.js", Buffer.from(shape261215Named, "utf-8")).toString("utf-8")
+  );
+  assert.equal(warn3.length, 0);
+  assert.ok(!res3.includes("new MessageChannel"));
+  assert.ok(!res3.includes("Incompatible desktop RPC level"));
+  assert.ok(res3.includes("telemetry:Promise.resolve(void 0)"));
+  assert.ok(res3.includes("[Symbol.dispose]:function(){}"));
+
+  const shape261215Anon =
+    'b=function(e){if(null==y)throw Error("Incompatible desktop RPC level");' +
+    'let{port1:t,port2:a}=new MessageChannel;' +
+    'return window.postMessage({type:"connect-app-host",port:a},window.location.origin,[a]),(0,g.a)(t,e??{services:null},void 0)}(p)';
+  const { result: res4, warnings: warn4 } = captureWarns(() =>
+    patchOfficialAsset("/official/assets/async/651201.fa5af5a319.js", Buffer.from(shape261215Anon, "utf-8")).toString("utf-8")
+  );
+  assert.equal(warn4.length, 0);
+  assert.ok(!res4.includes("new MessageChannel"));
+  assert.ok(res4.includes("b=function(e){return{services:Promise.resolve("));
 });
 
 test("Web Gateway patches checkGate and gate-atom defaults using shared denylist", () => {

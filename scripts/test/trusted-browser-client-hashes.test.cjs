@@ -85,6 +85,19 @@ test("trusted browser-client hashes support standalone and chained declarations"
     assert.deepEqual(secondPass.patchedFiles, []);
     assert.equal(secondPass.alreadyCorrect, true);
     assert.equal(secondPass.usesBrowserServiceTrustPath, false);
+
+    // 26.1215 inlines /scripts/browser-service.mjs instead of a browserServicePath property
+    const scriptPathFile = path.join(tempRoot, "browser-service-script.js");
+    fs.writeFileSync(
+      scriptPathFile,
+      'let B=e=>`${o.Li({codexHome:r,localVersion:e})}/scripts/browser-service.mjs`;',
+      "utf8",
+    );
+    const scriptPathPass = patchTrustedBrowserClientHashes([scriptPathFile, trustedPathFile], replacementHash);
+    assert.deepEqual(scriptPathPass.patchedFiles, []);
+    assert.equal(scriptPathPass.usesBrowserServiceTrustPath, true);
+    const scriptPathWithoutTrustedKey = patchTrustedBrowserClientHashes([scriptPathFile], replacementHash);
+    assert.equal(scriptPathWithoutTrustedKey.usesBrowserServiceTrustPath, false);
   }
   finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });

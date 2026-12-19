@@ -536,6 +536,12 @@ test("26.814 Computer Use path resolver accepts the canonical bundled runtime", 
     '.some(e=>e.plugins.some(e=>e.name===nO.t_&&e.installed&&e.enabled&&"local"===e.source.type));' +
     'return s&&!t[nY]?.trim()&&await nQ(e),n0({codexHome:s?e:null,env:t,pathExists:i})}';
   assert.match(fixture1111, currentResolverRe);
+
+  const fixture1215 =
+    'L:async function({codexHome:e,marketplaceName:t=a.r(s.x.resolve()),marketplaces:r}){' +
+    'let n=process.env,i=o.R({marketplaceName:t,marketplaces:r}).some(e=>e.plugins.some(e=>e.name===a.t&&e.installed&&e.enabled&&"local"===e.source.type));' +
+    'return i&&!n[u]?.trim()&&await l.H(e),p(i?e:null,n)}';
+  assert.match(fixture1215, currentResolverRe);
 });
 
 test("26.814 package verification accepts the canonical Computer Use runtime marker", () => {
@@ -572,6 +578,17 @@ test("26.814 package verification accepts the canonical Computer Use runtime mar
   assert.match(fixture1111Patched, currentResolverRe);
   assert.doesNotMatch(
     fixture1111Patched.replace('/*codex-offline:computer-use-resource-runtime-paths*/', ''),
+    currentResolverRe,
+  );
+
+  const fixture1215Patched =
+    'L:async function({codexHome:e,marketplaceName:t=a.r(s.x.resolve()),marketplaces:r}){' +
+    'let n=process.env,i=o.R({marketplaceName:t,marketplaces:r}).some(e=>e.plugins.some(e=>e.name===a.t&&e.installed&&e.enabled&&"local"===e.source.type));' +
+    'return i&&!n[u]?.trim()&&await l.H(e),p(i?e:null,n)}' +
+    '/*codex-offline:computer-use-resource-runtime-paths*/';
+  assert.match(fixture1215Patched, currentResolverRe);
+  assert.doesNotMatch(
+    fixture1215Patched.replace('/*codex-offline:computer-use-resource-runtime-paths*/', ''),
     currentResolverRe,
   );
 });
@@ -1557,6 +1574,24 @@ test("26.825 worktree resolver keeps the upstream HEAD fast-path explicit", () =
   assert.equal(secondPass1201.patched, false);
   assert.equal(secondPass1201.content, patched1201.content);
 
+  // 26.1215 bundle destructures {commit} in non-string guard and retries on watchScopedGitReadGeneration drift
+  const fixture1215 =
+    'async function sI(e,t,r){if("string"!=typeof t){let n=await so(e);if(null!=n){let{commit:t}=await sP(e,n.remote,`refs/remotes/${n.remote}/${n.branch}`,r,n.source);return{ref:t}}return(await si(e)).length>0?null:sI(e,t.fetchRemoteDefault,r)}' +
+    'if("HEAD"===t||"@"===t)return await su(e,`${t}^{commit}`,r)==null?null:{ref:t};' +
+    'let n=e.watchScopedGitReadGeneration,i=st(t),s=await sc(e,t,r,"full");' +
+    'if(null!=s){let o=await sa(e,i,s,r);return n!==e.watchScopedGitReadGeneration?(r?.throwIfAborted(),sI(e,t,r)):{ref:o?.state==="right-ahead"?s:i}}}';
+  const patched1215 = patchWorktreeHeadRefResolver(fixture1215, marker);
+  assert.equal(patched1215.patched, true);
+  assert.equal(patched1215.count, 1);
+  assert.match(
+    patched1215.content,
+    /async function sI\(e,t,r\)\{if\(t===`HEAD`\)return\{ref:`HEAD`\}\/\*codex-offline:worktree-head-ref\*\/;if\("string"!=typeof t\)/,
+  );
+  const secondPass1215 = patchWorktreeHeadRefResolver(patched1215.content, marker);
+  assert.equal(secondPass1215.alreadyCorrect, true);
+  assert.equal(secondPass1215.patched, false);
+  assert.equal(secondPass1215.content, patched1215.content);
+
   const unknown1201 =
     'async function sd(e,t,r){var n;if("HEAD"===t||"@"===t)return await so(e,`${t}^{commit}`,r)==null?null:{ref:t};' +
     'let i=(n=t).startsWith("refs/heads/")?n:null,s=await sl(e,t,r,"full");if(null!=s)return{ref:s}}';
@@ -1601,6 +1636,19 @@ test("26.825 node_repl config enables quoted features.js_repl without touching j
   const patched1027 = fixture1027.replace(currentRe, `$1!0${marker}$3`);
   assert.notEqual(patched1027, fixture1027);
   assert.match(patched1027, currentPatchedRe);
+
+  // 26.1215 splits include_permissions_instructions into a spread sibling object
+  const fixture1215 =
+    'let aH={apps:{_default:{enabled:!1,destructive_enabled:!1,open_world_enabled:!1}},' +
+    '"features.apps":!1,"features.js_repl":!1,"features.js_repl_tools_only":!1,' +
+    '"features.multi_agent":!1,"tools.update_plan.enabled":!1,web_search:"disabled"},' +
+    'aV={...aH,include_permissions_instructions:!1,include_apps_instructions:!1};';
+  const patched1215 = fixture1215.replace(currentRe, `$1!0${marker}$3`);
+  assert.notEqual(patched1215, fixture1215);
+  assert.match(patched1215, currentPatchedRe);
+  assert.ok(patched1215.includes('"features.js_repl":!0'));
+  assert.ok(patched1215.includes('"features.js_repl_tools_only":!1'));
+  assert.equal(patched1215.replace(currentRe, `$1!0${marker}$3`), patched1215);
 
   const retiredFixture = 'let defaults={"features.js_repl":!1};';
   assert.doesNotMatch(retiredFixture, currentRe);
@@ -1798,6 +1846,54 @@ test("26.1212 archived thread generator accepts coalesce:!1 request options and 
   );
 });
 
+test("26.1215 archived thread generator accepts timeoutMs and extracted async formatter helper", async (t) => {
+  const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
+  const fixture261215 =
+    'return async function*(e,t,r){let s=D.V(e,t),i=new Set,n=null;do{r.throwIfAborted();' +
+    'let e=await s.sendRequest("thread/list",{archived:!0,cursor:n,limit:100,modelProviders:null,' +
+    'sortKey:"updated_at",sourceKinds:F.vy,useStateDbOnly:!0},{priority:"background",source:"thread_list",coalesce:!1,timeoutMs:3e4});' +
+    'if(r.throwIfAborted(),yield eT.p(e.data,r),null!=(n=e.nextCursor)&&i.has(n))' +
+    'throw Error("App Server repeated an archived thread list cursor");null!=n&&i.add(n)}while(null!=n)}';
+  const result = patchArchivedThreadsPartialList(fixture261215);
+  assert.equal(result.patched, true);
+  assert.ok(result.content.includes('{priority:"background",source:"thread_list",coalesce:!1,timeoutMs:3e4}'));
+  assert.match(result.content, /\/\*codex-offline:archived-threads-partial-list\*\/\/\*codex-offline:archived-threads-cache-fallback\*\/$/);
+  t.after(() => { delete globalThis.__codexOfflineArchivedThreadsCache; });
+  delete globalThis.__codexOfflineArchivedThreadsCache;
+
+  const seenOptions = [];
+  const runGenerator = async (pages) => {
+    let request = 0;
+    const D = {
+      V: () => ({
+        sendRequest: async (_method, _params, opts) => {
+          seenOptions.push(opts);
+          const next = pages[request++];
+          if (next instanceof Error) throw next;
+          return next;
+        },
+      }),
+    };
+    const eT = {
+      p: async (items) => items.map((item) => ({ ...item, formattedTitle: `FMT:${item.title}` })),
+    };
+    const F = { vy: [] };
+    const genFn = Function("D", "F", "eT", `"use strict";${result.content}`)(D, F, eT);
+    const yielded = [];
+    for await (const chunk of genFn(null, "local", new AbortController().signal)) yielded.push(chunk);
+    return yielded;
+  };
+  assert.deepEqual(
+    await runGenerator([{ data: [{ id: "a", title: "Alpha" }], nextCursor: null }]),
+    [[{ id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" }]],
+  );
+  assert.deepEqual(seenOptions, [{ priority: "background", source: "thread_list", coalesce: false, timeoutMs: 30000 }]);
+  assert.deepEqual(
+    await runGenerator([new Error("app-server down")]),
+    [[{ id: "a", title: "Alpha", formattedTitle: "FMT:Alpha" }]],
+  );
+});
+
 test("26.1007 archived thread generator patch fails closed on the 26.1002 queryFn shape", () => {
   const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
   const retired =
@@ -1981,6 +2077,14 @@ test("26.825 verifier rejects a disabled quoted shared node_repl config", () => 
 
   assert.match(disabledFixture, currentDisabledRe);
   assert.doesNotMatch(enabledFixture, currentDisabledRe);
+
+  const disabledFixture1215 =
+    'let aH={apps:{_default:{enabled:!1,destructive_enabled:!1,open_world_enabled:!1}},' +
+    '"features.apps":!1,"features.js_repl":!1,"features.js_repl_tools_only":!1,web_search:"disabled"},' +
+    'aV={...aH,include_permissions_instructions:!1};';
+  const enabledFixture1215 = disabledFixture1215.replace('"features.js_repl":!1', '"features.js_repl":!0');
+  assert.match(disabledFixture1215, currentDisabledRe);
+  assert.doesNotMatch(enabledFixture1215, currentDisabledRe);
 });
 
 test("26.1007 archived settings keeps only the local archive error in isError", () => {

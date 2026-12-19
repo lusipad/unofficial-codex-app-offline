@@ -238,13 +238,13 @@ let hasWarnedConnectAppHostPatchMiss = false;
  * connect-app-host 统一替换为 mock。
  */
 const CONNECT_APP_HOST_PATTERN =
-  /function(?:\s+([A-Za-z_$][\w$]*))?\(([A-Za-z_$][\w$]*)?\)\{let\{port1:([A-Za-z_$][\w$]*),port2:([A-Za-z_$][\w$]*)\}=new MessageChannel;return window\.postMessage\(\{type:[`"']connect-app-host[`"'],port:\4\},window\.location\.origin,\[\4\]\),(?:\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\)|[A-Za-z_$][\w$]*)\(\3(?:,[^)]*)?\)\}/g;
+  /function(?:\s+([A-Za-z_$][\w$]*))?\(([A-Za-z_$][\w$]*)?\)\{(?:if\((?:null==[A-Za-z_$][\w$.]*|[A-Za-z_$][\w$.]*==null)\)throw Error\([`"']Incompatible desktop RPC level[`"']\);)?let\{port1:([A-Za-z_$][\w$]*),port2:([A-Za-z_$][\w$]*)\}=new MessageChannel;return window\.postMessage\(\{type:[`"']connect-app-host[`"'],port:\4\},window\.location\.origin,\[\4\]\),(?:\(0,[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\)|[A-Za-z_$][\w$]*)\(\3(?:,[^)]*)?\)\}/g;
 
 function patchConnectAppHostChunk(source) {
   const replaced = source.replace(
     CONNECT_APP_HOST_PATTERN,
     (_match, name, param) =>
-      `function${name ? " " + name : ""}(${param || ""}){return{services:Promise.resolve(${MOCK_APP_SERVICES}),onRpcBroken:function(){},dup:function(){return this}}}`
+      `function${name ? " " + name : ""}(${param || ""}){return{services:Promise.resolve(${MOCK_APP_SERVICES}),telemetry:Promise.resolve(void 0),onRpcBroken:function(){},dup:function(){return this},[Symbol.dispose]:function(){}}}`
   );
   if (replaced !== source) return replaced;
   if (!hasWarnedConnectAppHostPatchMiss) {

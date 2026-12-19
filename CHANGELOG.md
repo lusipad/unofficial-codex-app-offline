@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-19
+
+### 中文
+
+- 修复 `26.1215.2850.0` 官方包离线构建失败与 Web Gateway 兼容问题（CI Run `50366693406`）：
+  1. **根因**：
+     - 永久 Worktree 起始 ref 解析器（`worker.js`）在非字符串分支守卫中改为解构 `{commit}`（`if(null!=n){let{commit:t}=await sP(...);return{ref:t}}`），并在 `right-ahead` 比较前加入 `watchScopedGitReadGeneration` 竞态重试，导致 `patchWorktreeHeadRefResolver` 失配。
+     - Browser Use 信任路径（`early-bootstrap-134`）移除了 `browserServicePath` 标识符，改为直接内联拼接 `` `${...}/scripts/browser-service.mjs` `` 并通过 `NODE_REPL_TRUSTED_CODE_PATHS` 信任，导致 `patchTrustedBrowserClientHashes` 无法识别信任路径而报错。
+     - `features.js_repl` 默认配置对象被拆分为 `aH={apps:{_default:...},"features.js_repl":!1,...,web_search:"disabled"}` 与展开对象 `aV={...aH,include_permissions_instructions:!1,...}`（且 `"features.js_repl"` 到 `web_search` 超过 500 字符），导致 `NODE_REPL_FEATURE_CONFIG_CURRENT_RE` 与验证器失配。
+     - Computer Use 已安装插件路径解析器在 Rspack 导出对象中改为匿名 `L:async function({codexHome:e,marketplaceName:...,marketplaces:r}){let n=process.env,...;return ...,p(i?e:null,n)}`（移除了 `env`/`pathExists` 形参），导致 `COMPUTER_USE_RUNTIME_PATHS_CANONICAL_RE` 与验证器失配。
+     - 归档会话分页生成器（`webview.asar`）在 `thread/list` 请求选项中新增 `timeoutMs:3e4`，并将内联的异步 `formattedTitle` 格式化器抽离为导入辅助调用 `eT.p(e.data,r)`，导致 `ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE` 失配。
+     - Web Gateway 侧：`26.1215` 的 `app-server-host.js` 在 `openRemoteManagerKernel` 初始化时新增 `E.images.register(...)` 调用，且 `readQueuedFollowUps` 要求 `StorageTarget.snapshot.queue` 为 `{revision, value}` 对象而非 `null`；官方 `webview.asar` 的 `connect-app-host` 握手新增 `Incompatible desktop RPC level` 守卫并在返回对象上调用 `telemetry.then(...)` 与 `DisposableStack`，导致 `appServerHostRunner.test.cjs` 失败与 `assetPatches.ts` 失配。
+     - 上游在「设置 → 账号」中新增了 `phone` 与 `benefits` 两个需登录 ChatGPT 账号的分区，离线功能探针提示缺少说明。
+  2. **改动落点**：
+     - `scripts/patch-app-asar.mjs`：更新 `patchWorktreeHeadRefResolver`、`patchTrustedBrowserClientHashes`（识别 `/scripts/browser-service.mjs` + `NODE_REPL_TRUSTED_CODE_PATHS`）、`NODE_REPL_FEATURE_CONFIG_CURRENT_RE`/`PATCHED_RE`、`COMPUTER_USE_RUNTIME_PATHS_CANONICAL_RE` 与 `ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE`，保持未知结构 fail-closed。
+     - `scripts/verify-offline-package.ps1`：同步更新 `NODE_REPL_FEATURE_CONFIG_CURRENT_DISABLED_RE` 与 `COMPUTER_USE_CANONICAL_RUNTIME_PATHS_PATCHED_RE`。
+     - `web-gateway/gateway/src/official/appServerHostRunner.ts`：新增 `ImagesTarget`（`register()` 返回 `DisposableLease`）并挂载至 `AdmitHostTarget`；将 `StorageTarget.queue` 初始化为 `{ revision: 0, value: {} }` 并在 `commitQueue` 递增 revision。
+     - `web-gateway/gateway/src/official/assetPatches.ts`：`CONNECT_APP_HOST_PATTERN` 兼容可选 `Incompatible desktop RPC level` 守卫，mock 返回值补齐 `telemetry:Promise.resolve(void 0)` 与 `[Symbol.dispose]`，验证对 `26.1215.2850.0` 全部 `webview.asar` chunk 零告警。
+     - `scripts/offline-feature-expectations.json`、`docs/baselines/offline-features.json`、`docs/offline-features.md`：补充 `phone` 与 `benefits` 说明并将基线 promote 至 `26.1215.2850.0`（`22/52` 设置分区可见）。
+     - `scripts/test/current-bundle-compatibility.test.cjs`、`scripts/test/trusted-browser-client-hashes.test.cjs`、`web-gateway/gateway/test/officialAssetPatches.test.cjs`：补充 `26.1215` 全部回归测试。
+  3. **验证结果**：
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：317 项全部通过（含 `appServerHostRunner.test.cjs` 在 `26.1215.2850.0` 真实 `app-server-host.js` 上的启动与 Cap'n Web 往返）；
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过，且 `patchOfficialAsset` 扫描 `26.1215.2850.0` 全部 9635 个已补丁 chunk 零告警；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1215.2850.0` 完整离线包与安装器构建通过（零补丁漂移，双 `ELECTRONASAR` 哈希已更新，`models-api.json` 包含 17 个模型）；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1215.2850.0\build-metadata.json -RequireInstallerAsset`：ASAR 补丁校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）与离线功能探针（`22/52` 设置分区可见，无告警）全量通过；
+     - 安装包路径：`dist/offline/codex-offline-26.1215.2850.0/codex-offline-26.1215.2850.0-setup.exe`（SHA256：`28692AD967DBC4FF5C24F93E878BBBDBA23C5CE5BEC08E79A43E9E24B62C33C2`）。
+  4. **未覆盖风险**：gate 报告相对 `26.1201.5006.0` 有 `87 new / 32 gone / 8 changed`，尚未按 `docs/maintenance/gate-report.md` 逐一审阅，`docs/baselines/gate-baseline.json` 未更新；未在真实 GUI 中手工点击永久 Worktree 创建、Computer Use、归档会话翻页、Web 模式浏览器交互或安装器升级/卸载全流程。
+
+### English
+
+- Fixed the offline package build failure and Web Gateway compatibility drifts on official build `26.1215.2850.0` (CI Run `50366693406`):
+  1. **Root cause**:
+     - Permanent worktree starting-ref resolver (`worker.js`) destructured `{commit}` in the non-string branch guard and added a `watchScopedGitReadGeneration` retry before the `right-ahead` comparison.
+     - Browser Use trust path (`early-bootstrap-134`) inlined `` `${...}/scripts/browser-service.mjs` `` instead of naming a `browserServicePath` property while continuing to pass it via `NODE_REPL_TRUSTED_CODE_PATHS`.
+     - The `features.js_repl` default config split `include_permissions_instructions:!1` into a sibling spread object (`aV={...aH,include_permissions_instructions:!1,...}`) and widened the gap to `web_search:"disabled"` past 500 chars.
+     - The Computer Use installed-plugin path resolver became an anonymous Rspack export `L:async function({codexHome:e,marketplaceName:...,marketplaces:r}){let n=process.env,...;return ...,p(i?e:null,n)}` without `env`/`pathExists` parameters.
+     - The archived threads pagination generator added `timeoutMs:3e4` to `thread/list` options and extracted the async `formattedTitle` mapper into an imported helper `eT.p(e.data,r)`.
+     - Web Gateway: `26.1215` `app-server-host.js` added `E.images.register(...)` during `openRemoteManagerKernel` and required `StorageTarget.snapshot.queue` to be `{revision, value}` rather than `null`; `webview.asar`'s `connect-app-host` handshake added an `Incompatible desktop RPC level` guard and chained `telemetry.then(...)` / `DisposableStack` disposal on the returned host stub.
+     - Upstream added two ChatGPT account-gated settings sections (`phone` and `benefits`).
+  2. **Changes**: updated `scripts/patch-app-asar.mjs`, `scripts/verify-offline-package.ps1`, `web-gateway/gateway/src/official/appServerHostRunner.ts`, and `web-gateway/gateway/src/official/assetPatches.ts`; documented `phone` and `benefits` in `scripts/offline-feature-expectations.json` and promoted `docs/baselines/offline-features.json` / `docs/offline-features.md` to `26.1215.2850.0`; added regression tests in `scripts/test/` and `web-gateway/gateway/test/`.
+  3. **Verification**: all 317 unit tests pass, Web Gateway builds cleanly with zero `patchOfficialAsset` warnings across `26.1215.2850.0` webview chunks, and `build-offline-package.ps1 -RequireInstaller` + `verify-offline-package.ps1 -RequireInstallerAsset` pass with zero patch drift and zero probe warnings (`22/52` settings sections visible). Installer: `dist/offline/codex-offline-26.1215.2850.0/codex-offline-26.1215.2850.0-setup.exe` (SHA256: `28692AD967DBC4FF5C24F93E878BBBDBA23C5CE5BEC08E79A43E9E24B62C33C2`).
+  4. **Residual risk**: gate report shows `87 new / 32 gone / 8 changed` vs `26.1201.5006.0` (not yet audited; `docs/baselines/gate-baseline.json` unchanged); manual GUI click-through for worktree creation, Computer Use, archived pagination, Web UI browser session, and installer upgrade/uninstall was not performed.
+
 ## 2026-12-16
 
 ### 中文
