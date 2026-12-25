@@ -1035,13 +1035,16 @@ function patchWorkspaceDependenciesSettingsGate(
 
   // 26.1117 evaluates the gate inside the settings panel component instead of
   // at module scope: the gate-id module export (mapped to `3026692602`) is read
-  // through a hook call `(0,<hook>)(<eXbvAlias>.D)` (or direct member call
-  // `<hook>(<eXbvAlias>.D)` in 26.1212 Rspack) and combined with the host via
+  // through a hook call `(0,<hook>)(<alias>.<prop>)` (or direct member call
+  // `<hook>(<alias>.<prop>)` in 26.1212+ Rspack) and combined with the host via
   // wi(host, gate), where any truthy gate enables the surface. Force those
-  // hook evaluations on; the module-id alias and require param are minified, so
-  // first prove this file maps the alias's `D` export to the
-  // workspace-dependencies gate id.
-  if (!/\{D:[`"]3026692602[`"]\}/.test(content)) {
+  // hook evaluations on; the Rspack module id (`eXbv` in 26.1117-26.1215,
+  // `BLDy` in 26.1218), export key, and local alias are all minified, so derive
+  // them from this file's `3026692602` module definition (fail closed if absent).
+  const gateModuleMatch = content.match(
+    /(?:["']([A-Za-z0-9_$]+)["']|([A-Za-z_$][\w$]*))\s*(?::\s*(?:function)?\s*)?\([A-Za-z_$][\w$]*,([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)\{\4\.d\(\3,\{\},\{([A-Za-z_$][\w$]*):[`"]3026692602[`"]\}\)\}/,
+  );
+  if (!gateModuleMatch) {
     return {
       content,
       seen: true,
@@ -1049,13 +1052,18 @@ function patchWorkspaceDependenciesSettingsGate(
       alreadyCorrect: false,
     };
   }
+  const gateModuleId = gateModuleMatch[1] || gateModuleMatch[2];
+  const gateExportProp = gateModuleMatch[5];
   let hookNext = content;
   let hookPatched = false;
-  const eXbvImportRe = /(?:var |,|let )([A-Za-z_$][\w$]*)=[A-Za-z_$][\w$]*\("eXbv"\)/g;
-  let eXbvImport;
-  while ((eXbvImport = eXbvImportRe.exec(content)) !== null) {
+  const gateModuleImportRe = new RegExp(
+    `(?:var |,|let )([A-Za-z_$][\\w$]*)=[A-Za-z_$][\\w$]*\\(["']${escapeRegExp(gateModuleId)}["']\\)`,
+    'g',
+  );
+  let gateModuleImport;
+  while ((gateModuleImport = gateModuleImportRe.exec(content)) !== null) {
     const gateHookCallRe = new RegExp(
-      `(?:\\(0,[A-Za-z_$][\\w$.]*\\)|[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*)\\(${escapeRegExp(eXbvImport[1])}\\.D\\)`,
+      `(?:\\(0,[A-Za-z_$][\\w$.]*\\)|[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*)\\(${escapeRegExp(gateModuleImport[1])}\\.${escapeRegExp(gateExportProp)}\\)`,
       'g',
     );
     if (gateHookCallRe.test(hookNext)) {
@@ -1820,36 +1828,63 @@ function patchChromeNativeHostCheck(filePath) {
   const patchMarker = '/*codex-offline:localized-registry-default*/';
 
   const needle = 'return readRegistryValue(output, "(Default)");';
-  const replacement =
-    `return readRegistryValue(output, "(Default)") ?? ` +
-    `readRegistryDefaultValueFromVeOutput(output);${patchMarker}`;
-  if (!content.includes(needle)) {
-    throw new Error(
-      'Could not locate Chrome native host registry parser return path.',
-    );
+  if (content.includes(needle)) {
+    const replacement =
+      `return readRegistryValue(output, "(Default)") ?? ` +
+      `readRegistryDefaultValueFromVeOutput(output);${patchMarker}`;
+
+    const insertBefore = 'function getNativeHostManifestLocationProblem';
+    const fallbackFunction =
+      '\nfunction readRegistryDefaultValueFromVeOutput(output) {\n' +
+      '  for (const line of output.split(/\\r?\\n/)) {\n' +
+      '    const match = line.match(/^\\s*.*?\\s+REG_\\w+\\s+(.+?)\\s*$/);\n' +
+      '    if (match) return stripRegistryString(match[1]);\n' +
+      '  }\n' +
+      '\n' +
+      '  return null;\n' +
+      '}\n';
+    if (!content.includes(insertBefore)) {
+      throw new Error(
+        'Could not locate Chrome native host manifest problem helper.',
+      );
+    }
+
+    content = content
+      .replace(needle, replacement)
+      .replace(insertBefore, fallbackFunction + insertBefore);
+    fs.writeFileSync(filePath, content, 'utf8');
+    log('Chrome native host registry parser patched for localized Windows output.');
+    return;
   }
 
-  const insertBefore = 'function getNativeHostManifestLocationProblem';
-  const fallbackFunction =
-    '\nfunction readRegistryDefaultValueFromVeOutput(output) {\n' +
-    '  for (const line of output.split(/\\r?\\n/)) {\n' +
-    '    const match = line.match(/^\\s*.*?\\s+REG_\\w+\\s+(.+?)\\s*$/);\n' +
-    '    if (match) return stripRegistryString(match[1]);\n' +
-    '  }\n' +
-    '\n' +
-    '  return null;\n' +
-    '}\n';
-  if (!content.includes(insertBefore)) {
-    throw new Error(
-      'Could not locate Chrome native host manifest problem helper.',
-    );
+  // 26.1218+: upstream delegated /ve parsing to chromium-browser-diagnostics.mjs's
+  // parseWindowsNativeHostRegistryPath(), which matches any localized unnamed-value
+  // label via `/^.+?\s+(REG_\w+)\s+(.+)$/`. Verify both the call site and the
+  // helper implementation (fail closed if either drifts).
+  const upstreamCallNeedle = 'return parseWindowsNativeHostRegistryPath(output, registryKey);';
+  if (content.includes(upstreamCallNeedle)) {
+    const diagnosticsPath = path.join(path.dirname(filePath), 'chromium-browser-diagnostics.mjs');
+    if (!fs.existsSync(diagnosticsPath)) {
+      throw new Error(
+        `Chrome native host check delegates to parseWindowsNativeHostRegistryPath, but ${diagnosticsPath} was not found.`,
+      );
+    }
+    const diagnosticsContent = fs.readFileSync(diagnosticsPath, 'utf8');
+    if (
+      !diagnosticsContent.includes('export function parseWindowsNativeHostRegistryPath(') ||
+      !/match\(\/\^\.\+\?\\s\+\(REG_\\w\+\)\\s\+\(\.\+\)\$\/\)/.test(diagnosticsContent)
+    ) {
+      throw new Error(
+        `Chrome native host diagnostics helper did not match expected localized /ve parser: ${diagnosticsPath}`,
+      );
+    }
+    log('Chrome native host registry parser already handles localized Windows output upstream; patch not required.');
+    return;
   }
 
-  content = content
-    .replace(needle, replacement)
-    .replace(insertBefore, fallbackFunction + insertBefore);
-  fs.writeFileSync(filePath, content, 'utf8');
-  log('Chrome native host registry parser patched for localized Windows output.');
+  throw new Error(
+    'Could not locate Chrome native host registry parser return path.',
+  );
 }
 
 function findChromeSkillInstructions(chromePluginRoot) {
@@ -2695,8 +2730,10 @@ try {
   // 26.1212 passes `coalesce:!1` in the `thread/list` request options.
   // 26.1215 adds `timeoutMs` in request options and extracts the async
   // formattedTitle mapper into an imported helper `eT.p(e.data,r)`.
+  // 26.1218 emits an optional `"use owl ...";` directive prologue at the start
+  // of the async generator body.
   const ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE =
-    /async function\*(?<fn>[A-Za-z_$][\w$]*)?\((?<client>[A-Za-z_$][\w$]*),(?<host>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{let (?<send>[A-Za-z_$][\w$]*)=(?:(?:\(0,)?(?<sendFn>[A-Za-z_$][\w$.]*)\)?)\(\k<client>,\k<host>\),(?<seen>[A-Za-z_$][\w$]*)=new Set,(?<cursor>[A-Za-z_$][\w$]*)=null;do\{\k<signal>\.throwIfAborted\(\);let (?<page>[A-Za-z_$][\w$]*)=await \k<send>\.sendRequest\([`"]thread\/list[`"],\{archived:!0,cursor:\k<cursor>,limit:100,modelProviders:null,sortKey:[`"]updated_at[`"],sourceKinds:(?<sourceKinds>[A-Za-z_$][\w$.]*),useStateDbOnly:!0\},(?<requestOptions>\{priority:[`"]background[`"],source:[`"]thread_list[`"](?:,coalesce:!1)?(?:,timeoutMs:[0-9eE_]+)?\})\);if\(\k<signal>\.throwIfAborted\(\),yield (?<yieldExpr>\k<page>\.data|(?:\(0,)?[A-Za-z_$][\w$.]*\)?\(\k<page>\.data,\k<signal>\)|async function\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)\{let [A-Za-z_$][\w$]*=await (?:\(0,)?[A-Za-z_$][\w$.]*\)?\([A-Za-z_$][\w$]*\.map\([A-Za-z_$][\w$.]*\),[A-Za-z_$][\w$]*\);return [A-Za-z_$][\w$]*\.map\(\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)=>\(\{\.\.\.[A-Za-z_$][\w$]*,formattedTitle:[A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\}\)\)\}\(\k<page>\.data,\k<signal>\)),(?:(?:\k<cursor>=\k<page>\.nextCursor,\k<cursor>!=null|\k<cursor>=\k<page>\.nextCursor,null!=\k<cursor>|null!=\(\k<cursor>=\k<page>\.nextCursor\))&&\k<seen>\.has\(\k<cursor>\)\))throw Error\([`"]App Server repeated an archived thread list cursor[`"]\);(?:\k<cursor>!=null|null!=\k<cursor>)&&\k<seen>\.add\(\k<cursor>\)\}while\((?:\k<cursor>!=null|null!=\k<cursor>)\)\}/;
+    /async function\*(?<fn>[A-Za-z_$][\w$]*)?\((?<client>[A-Za-z_$][\w$]*),(?<host>[A-Za-z_$][\w$]*),(?<signal>[A-Za-z_$][\w$]*)\)\{(?<directive>"use [^"]+";|'use [^']+';)?let (?<send>[A-Za-z_$][\w$]*)=(?:(?:\(0,)?(?<sendFn>[A-Za-z_$][\w$.]*)\)?)\(\k<client>,\k<host>\),(?<seen>[A-Za-z_$][\w$]*)=new Set,(?<cursor>[A-Za-z_$][\w$]*)=null;do\{\k<signal>\.throwIfAborted\(\);let (?<page>[A-Za-z_$][\w$]*)=await \k<send>\.sendRequest\([`"]thread\/list[`"],\{archived:!0,cursor:\k<cursor>,limit:100,modelProviders:null,sortKey:[`"]updated_at[`"],sourceKinds:(?<sourceKinds>[A-Za-z_$][\w$.]*),useStateDbOnly:!0\},(?<requestOptions>\{priority:[`"]background[`"],source:[`"]thread_list[`"](?:,coalesce:!1)?(?:,timeoutMs:[0-9eE_]+)?\})\);if\(\k<signal>\.throwIfAborted\(\),yield (?<yieldExpr>\k<page>\.data|(?:\(0,)?[A-Za-z_$][\w$.]*\)?\(\k<page>\.data,\k<signal>\)|async function\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)\{let [A-Za-z_$][\w$]*=await (?:\(0,)?[A-Za-z_$][\w$.]*\)?\([A-Za-z_$][\w$]*\.map\([A-Za-z_$][\w$.]*\),[A-Za-z_$][\w$]*\);return [A-Za-z_$][\w$]*\.map\(\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\)=>\(\{\.\.\.[A-Za-z_$][\w$]*,formattedTitle:[A-Za-z_$][\w$]*\[[A-Za-z_$][\w$]*\]\}\)\)\}\(\k<page>\.data,\k<signal>\)),(?:(?:\k<cursor>=\k<page>\.nextCursor,\k<cursor>!=null|\k<cursor>=\k<page>\.nextCursor,null!=\k<cursor>|null!=\(\k<cursor>=\k<page>\.nextCursor\))&&\k<seen>\.has\(\k<cursor>\)\))throw Error\([`"]App Server repeated an archived thread list cursor[`"]\);(?:\k<cursor>!=null|null!=\k<cursor>)&&\k<seen>\.add\(\k<cursor>\)\}while\((?:\k<cursor>!=null|null!=\k<cursor>)\)\}/;
   function archivedThreadsReturnExpression(archived, failed, threads) {
     return `${archived}?(${failed}&&${threads}.length===0?` +
       `(globalThis.__codexOfflineArchivedThreadsCache??${threads}):` +
@@ -2706,7 +2743,7 @@ try {
     let next = content.replace(
         ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE,
         (_match, ...args) => {
-          const { fn, client, host, signal, send, sendFn, seen, cursor, page, sourceKinds, requestOptions, yieldExpr } =
+          const { fn, client, host, signal, directive, send, sendFn, seen, cursor, page, sourceKinds, requestOptions, yieldExpr } =
             args.at(-1);
           const failed = '_codexOfflineArchiveListFailed';
           const threads = '_codexOfflineArchivedThreads';
@@ -2717,7 +2754,7 @@ try {
           // recorded instead of rethrown (aborts still propagate), and the last
           // complete list for this host is replayed only when nothing arrived.
           return (
-            `async function*${fn ?? ''}(${client},${host},${signal}){` +
+            `async function*${fn ?? ''}(${client},${host},${signal}){${directive ?? ''}` +
             `let ${send}=${invokeSend}(${client},${host}),${seen}=new Set,${cursor}=null,` +
             `${failed}=!1,${threads}=[];` +
             `try{do{${signal}.throwIfAborted();let ${page}=await ${send}.sendRequest(` +

@@ -1894,6 +1894,84 @@ test("26.1215 archived thread generator accepts timeoutMs and extracted async fo
   );
 });
 
+test("26.1218 archived thread generator accepts owl directive prologue", async (t) => {
+  const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
+  const fixture261218 =
+    'return async function*(e,t,r){"use owl ic1:1s2";let s=E.V(e,t),n=new Set,a=null;do{r.throwIfAborted();' +
+    'let e=await s.sendRequest("thread/list",{archived:!0,cursor:a,limit:100,modelProviders:null,' +
+    'sortKey:"updated_at",sourceKinds:_.vy,useStateDbOnly:!0},{priority:"background",source:"thread_list",coalesce:!1,timeoutMs:3e4});' +
+    'if(r.throwIfAborted(),yield e$.p(e.data,r),null!=(a=e.nextCursor)&&n.has(a))' +
+    'throw Error("App Server repeated an archived thread list cursor");null!=a&&n.add(a)}while(null!=a)}';
+  const result = patchArchivedThreadsPartialList(fixture261218);
+  assert.equal(result.patched, true);
+  assert.ok(result.content.includes('{"use owl ic1:1s2";let s='));
+  assert.match(result.content, /\/\*codex-offline:archived-threads-partial-list\*\/\/\*codex-offline:archived-threads-cache-fallback\*\/$/);
+  t.after(() => { delete globalThis.__codexOfflineArchivedThreadsCache; });
+  delete globalThis.__codexOfflineArchivedThreadsCache;
+
+  const E = {
+    V: () => ({
+      sendRequest: async () => ({ data: [{ id: "z", title: "Zeta" }], nextCursor: null }),
+    }),
+  };
+  const e$ = {
+    p: async (items) => items.map((item) => ({ ...item, formattedTitle: `FMT:${item.title}` })),
+  };
+  const _ = { vy: [] };
+  const genFn = Function("E", "_", "e$", `"use strict";${result.content}`)(E, _, e$);
+  const yielded = [];
+  for await (const chunk of genFn(null, "local", new AbortController().signal)) yielded.push(chunk);
+  assert.deepEqual(yielded, [[{ id: "z", title: "Zeta", formattedTitle: "FMT:Zeta" }]]);
+});
+
+test("26.1218 Chrome native host check accepts upstream localized parser and fails closed on drift", () => {
+  const patchSource = sourceSlice(
+    "function patchChromeNativeHostCheck(",
+    "function findChromeSkillInstructions(",
+  );
+  const logs = [];
+  const patchChromeNativeHostCheck = Function(
+    "fs",
+    "path",
+    "log",
+    `"use strict";\n${patchSource}\nreturn patchChromeNativeHostCheck;`,
+  )(fs, path, (msg) => logs.push(msg));
+
+  const tempDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "codex-offline-261218-hostcheck-"));
+  const checkPath = path.join(tempDir, "check-native-host-manifest.js");
+  const diagPath = path.join(tempDir, "chromium-browser-diagnostics.mjs");
+  const upstreamCheck =
+    'function readWindowsRegistryDefaultValue(registryKey) {\n' +
+    '  return parseWindowsNativeHostRegistryPath(output, registryKey);\n' +
+    '}\n';
+  const upstreamDiag =
+    'export function parseWindowsNativeHostRegistryPath(output, registryKey) {\n' +
+    '  const row = lines[1].trim().match(/^.+?\\s+(REG_\\w+)\\s+(.+)$/);\n' +
+    '  return row?.[2] ?? null;\n' +
+    '}\n';
+
+  try {
+    fs.writeFileSync(checkPath, upstreamCheck, "utf8");
+    // Fail closed when sibling diagnostics helper is missing.
+    assert.throws(() => patchChromeNativeHostCheck(checkPath), /chromium-browser-diagnostics\.mjs/);
+
+    // Fail closed when diagnostics helper lacks the label-agnostic REG_ parser.
+    fs.writeFileSync(diagPath, 'export function parseWindowsNativeHostRegistryPath() { return null; }\n', "utf8");
+    assert.throws(() => patchChromeNativeHostCheck(checkPath), /expected localized \/ve parser/);
+
+    // Succeed without mutating upstream script when helper matches.
+    fs.writeFileSync(diagPath, upstreamDiag, "utf8");
+    patchChromeNativeHostCheck(checkPath);
+    assert.equal(fs.readFileSync(checkPath, "utf8"), upstreamCheck);
+    assert.ok(logs.some((line) => line.includes("already handles localized Windows output upstream")));
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  assert.match(verifierScriptSource, /function Assert-LocalizedNativeHostRegistryParser/);
+  assert.match(verifierScriptSource, /chromium-browser-diagnostics\.mjs/);
+});
+
 test("26.1007 archived thread generator patch fails closed on the 26.1002 queryFn shape", () => {
   const patchArchivedThreadsPartialList = loadArchivedThreadsPartialListPatch();
   const retired =
@@ -2285,6 +2363,25 @@ test("26.1117 Workspace Dependencies forces the in-component gate hook call", ()
   assert.ok(
     result1212.content.includes(
       "k=!0/*codex-offline:workspace-dependencies-settings*/;",
+    ),
+  );
+
+  // 26.1218: Rspack rehashed the gate-id module from `eXbv` to `BLDy`; derive
+  // both the module id and export key from the `3026692602` definition.
+  const fixture1218 =
+    'settings.agent.dependencies.enabled.description;' +
+    'BLDy(e,n,t){t.d(n,{},{D:"3026692602"})},' +
+    'uTDl(e,n,t){var M=t("BLDy"),P=t("ZtQQ");' +
+    'function nn(e){let S=e7.Z(M.D);m[0]!==_||m[1]!==S?(n=ei.w(_,S),m[0]=_,m[1]=S,m[2]=n):n=m[2]}}';
+  const result1218 = patchWorkspaceDependenciesSettingsGate(
+    fixture1218,
+    "/*codex-offline:workspace-dependencies-settings*/",
+    "/*codex-offline:renderer-known-statsig-gates*/",
+  );
+  assert.equal(result1218.patched, true);
+  assert.ok(
+    result1218.content.includes(
+      "S=!0/*codex-offline:workspace-dependencies-settings*/;",
     ),
   );
 });

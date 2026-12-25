@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "26.1215.2850.0",
+  "version": "26.1218.6710.0",
   "mode": "api-key",
   "groups": [
     {
@@ -18,12 +18,6 @@
       "key": "account",
       "sections": [
         {
-          "slug": "phone",
-          "visible": false,
-          "label": "电话",
-          "reason": "ChatGPT 账号功能"
-        },
-        {
           "slug": "security",
           "visible": false,
           "label": "账户安全与登录",
@@ -34,6 +28,12 @@
           "visible": false,
           "label": "账户",
           "reason": "需要登录 ChatGPT 账号"
+        },
+        {
+          "slug": "phone",
+          "visible": false,
+          "label": "电话",
+          "reason": "ChatGPT 账号功能"
         },
         {
           "slug": "parental-controls",
@@ -126,9 +126,9 @@
         },
         {
           "slug": "voice",
-          "visible": true,
+          "visible": false,
           "label": "语音",
-          "reason": null
+          "reason": "需要登录 ChatGPT 账号"
         },
         {
           "slug": "agent",

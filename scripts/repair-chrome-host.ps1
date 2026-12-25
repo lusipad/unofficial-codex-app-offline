@@ -100,7 +100,11 @@ function Sync-PatchedChromePluginCache {
         (Join-Path $codexHome '.tmp\bundled-marketplaces\openai-bundled\plugins\chrome')
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
 
-    $relativePaths = @('scripts\browser-client.mjs', 'scripts\check-native-host-manifest.js')
+    $relativePaths = @(
+        'scripts\browser-client.mjs',
+        'scripts\check-native-host-manifest.js',
+        'scripts\chromium-browser-diagnostics.mjs'
+    )
     $skillPath = Get-ChildItem -Path (Join-Path $ChromePluginRoot 'skills') -Filter 'SKILL.md' -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { (Get-Content -LiteralPath $_.FullName -Raw).Contains('scripts/browser-client.mjs') } |
         Select-Object -First 1

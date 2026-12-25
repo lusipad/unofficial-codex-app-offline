@@ -2,7 +2,7 @@
 
 <!-- 由 scripts/offline-feature-probe.mjs --promote 生成，请勿手工编辑；不可见原因在 scripts/offline-feature-expectations.json 中维护。 -->
 
-本清单在 **26.1215.2850.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
+本清单在 **26.1218.6710.0** 离线包上实测生成，读取「设置」导航中实际显示的分区。启动方式：API Key / 未登录 ChatGPT，网络已阻断。
 
 - ✅ 离线可用：设置中可见。
 - — 离线不可见：「说明」列给出原因。
@@ -19,9 +19,9 @@
 
 | 设置项 | 离线可见 | 说明 |
 | --- | --- | --- |
-| 电话 (`phone`) | — | ChatGPT 账号功能 |
 | 账户安全与登录 (`security`) | — | 上游当前对所有用户隐藏 |
 | 账户 (`account`) | — | 需要登录 ChatGPT 账号 |
+| 电话 (`phone`) | — | ChatGPT 账号功能 |
 | 家长控制 (`parental-controls`) | — | ChatGPT 账号功能 |
 | 可信联系人 (`trusted-contact`) | — | ChatGPT 账号功能 |
 | 安全 (`safety`) | — | ChatGPT 账号功能 |
@@ -41,7 +41,7 @@
 | 外观 (`appearance`) | ✅ |  |
 | 辅助功能 (`accessibility`) | ✅ |  |
 | 通知 (`notifications`) | ✅ |  |
-| 语音 (`voice`) | ✅ |  |
+| 语音 (`voice`) | — | 需要登录 ChatGPT 账号 |
 | 配置 (`agent`) | ✅ |  |
 | 个性化 (`personalization`) | ✅ |  |
 | 迷你界面和智能伙伴 (`pets`) | ✅ |  |

@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-25
+
+### 中文
+
+- 修复 `26.1218.6710.0` 官方包离线构建与校验失败问题（CI Run `51648812887`）：
+  1. **根因**：
+     - Chrome / Browser 插件的 `scripts/check-native-host-manifest.js` 移除了旧的 `readRegistryValue(output, "(Default)")` 解析路径，改为委托给同目录 `chromium-browser-diagnostics.mjs` 的 `parseWindowsNativeHostRegistryPath(output, registryKey)`，且上游已原生采用不依赖本地化显示名的 `/^.+?\s+(REG_\w+)\s+(.+)$/` 解析 `reg query /ve` 输出，导致 `patchChromeNativeHostCheck` 与包验证器失配。
+     - 归档会话分页异步生成器（`webview.asar`）函数体开头新增了 `"use owl ic1:1s2";` 指令前缀，导致 `ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE` 失配。
+     - Workspace Dependencies 设置门控补丁（`patchWorkspaceDependenciesSettingsGate`）写死了 Rspack 模块 ID `"eXbv"`，而 `26.1218` 将导出 `{D:"3026692602"}` 的模块 ID 哈希变更为 `BLDy`，导致组件内 gate hook 补丁失配。
+     - `verify-offline-package.ps1` 的 Settings → Import 校验失配：上游将无正向 gate 的可见性判定抽为辅助对象 `nS=(em=!ne,{pending:ne,showGateways:em&&td,showImport:em&&!th})` 与 `case"import":return{visible:nS.showImport,pending:nS.pending}`，且 `external-agent-import-status` 到 kill-switch atom（`2373428540`）的字节距离从 `<600` 扩大到约 `3.7KB`。
+     - 上游在 `case"voice"` 增加了 `isChatGptAuth`（`"chatgpt"` / `"chatgptAuthTokens"`）守卫，使「语音 (`voice`)」设置分区在 API Key 离线模式下改为隐藏，触发 `offline-feature-probe` 金标准断言失败。
+     - 模型目录构建脚本 `scripts/build-api-model-catalog.mjs` 的 `fetchText` 缺少对 `raw.githubusercontent.com` 边缘节点间歇性 `HTTP 503 Backend.max_conn reached` 的瞬时重试。
+  2. **改动落点**：
+     - `scripts/patch-app-asar.mjs`：`patchChromeNativeHostCheck` 识别并严格校验上游 `parseWindowsNativeHostRegistryPath` + 同目录 `chromium-browser-diagnostics.mjs` 实现（未知结构保持 fail-closed）；`ARCHIVED_THREADS_DATA_CONTROLS_CURRENT_RE` 兼容并保留可选 `"use ...";` 指令前缀；`patchWorkspaceDependenciesSettingsGate` 改为从同文件内 `3026692602` 模块导出定义动态推导 Rspack 模块 ID 与导出键，不再写死 `"eXbv"`。
+     - `scripts/verify-offline-package.ps1`：新增 `Assert-LocalizedNativeHostRegistryParser` 同时接受旧版补丁 marker 与 `26.1218+` 原生 `chromium-browser-diagnostics.mjs` 解析器；同步扩展 Settings → Import 辅助对象可见性校验（仍拒绝重新引入正向 gate）并将 kill-switch 扫描窗口扩展至 `8000` 字节。
+     - `scripts/repair-chrome-host.ps1`：同步插件脚本时一并复制 `scripts\chromium-browser-diagnostics.mjs`（若存在）。
+     - `scripts/build-api-model-catalog.mjs`：为 `fetchText` 增加针对瞬时 `429/502/503/504` 的指数退避重试（最多 4 次，非瞬时错误立即抛出）。
+     - `scripts/offline-feature-expectations.json`、`docs/baselines/offline-features.json`、`docs/offline-features.md`：移除 `voice` 的 `expectVisible` 并补充不可见原因说明，将离线功能基线 promote 至 `26.1218.6710.0`（`21/52` 设置分区可见）。
+     - `scripts/test/current-bundle-compatibility.test.cjs`、`scripts/test/offline-ui-gates.test.cjs`：补充 `26.1218` 全部回归与 fail-closed 负例测试。
+  3. **验证结果**：
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：319 项全部通过（含 `appServerHostRunner.test.cjs` 在真实 `26.1218.6710.0` `app-server-host.js` 上的启动与 Cap'n Web 往返）；
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过，且 `patchOfficialAsset` 扫描 `26.1218.6710.0` 全部 `9449` 个 `webview.asar` chunk 零告警；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller`：`codex-offline-26.1218.6710.0` 完整离线包与安装器构建通过（0 required miss，双 `ELECTRONASAR` 哈希已更新，`models-api.json` 包含 17 个模型）；
+     - `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1218.6710.0\build-metadata.json -RequireInstallerAsset`：ASAR 补丁校验、90 秒直连离线启动冒烟（`direct-exe-survived-offline-launch`）与离线功能探针（`21/52` 设置分区可见，无告警）全量通过；
+     - 安装包路径：`dist/offline/codex-offline-26.1218.6710.0/codex-offline-26.1218.6710.0-setup.exe`（SHA256：`79A38E0B5F6E6E02A8B7078A364FECA1DC07DE304192010FE6303877E59C45FC`）。
+  4. **未覆盖风险**：gate 报告相对 `26.1201.5006.0` 有 `71 new / 137 gone / 103 changed`，尚未按 `docs/maintenance/gate-report.md` 逐一审阅，`docs/baselines/gate-baseline.json` 未更新；可选补丁 `automation runtime cwd` 在 `26.1218` 跳过（与之前版本一致）；未在真实 GUI 中手工点击归档会话翻页、Workspace Tools 设置、Chrome Native Host 诊断或安装器升级/卸载全流程。
+
+### English
+
+- Fixed the offline package build and verification failures on official build `26.1218.6710.0` (CI Run `51648812887`):
+  1. **Root cause**:
+     - Chrome / Browser plugin `scripts/check-native-host-manifest.js` delegated `/ve` registry parsing to `chromium-browser-diagnostics.mjs`'s `parseWindowsNativeHostRegistryPath(output, registryKey)`, which already handles localized default-value labels via `/^.+?\s+(REG_\w+)\s+(.+)$/`.
+     - The archived threads pagination async generator in `webview.asar` emitted an `"use owl ic1:1s2";` directive prologue at the start of the function body.
+     - `patchWorkspaceDependenciesSettingsGate` hardcoded the Rspack module id `"eXbv"`, which rehashed to `"BLDy"` in `26.1218` for the `{D:"3026692602"}` export module.
+     - Settings → Import extracted its graduated visibility object to `nS=(em=!ne,{pending:ne,showGateways:em&&td,showImport:em&&!th})` with `case"import":return{visible:nS.showImport,pending:nS.pending}`, and widened the gap between `external-agent-import-status` and the `2373428540` kill-switch atom to ~3.7KB.
+     - Upstream added an `isChatGptAuth` guard on `case"voice"`, hiding the Voice settings section in API-key offline mode.
+     - `scripts/build-api-model-catalog.mjs` lacked transient retry handling when `raw.githubusercontent.com` returned `HTTP 503 Backend.max_conn reached`.
+  2. **Changes**: updated `scripts/patch-app-asar.mjs`, `scripts/verify-offline-package.ps1`, `scripts/repair-chrome-host.ps1`, and `scripts/build-api-model-catalog.mjs`; updated `scripts/offline-feature-expectations.json` and promoted `docs/baselines/offline-features.json` / `docs/offline-features.md` to `26.1218.6710.0` (`21/52` visible); added regression and fail-closed tests in `scripts/test/current-bundle-compatibility.test.cjs` and `scripts/test/offline-ui-gates.test.cjs`.
+  3. **Verification**: all 319 unit tests pass, Web Gateway builds cleanly with zero `patchOfficialAsset` warnings across all `9449` chunks in `26.1218.6710.0`, and `build-offline-package.ps1 -RequireInstaller` + `verify-offline-package.ps1 -RequireInstallerAsset` pass with 0 required patch misses and zero probe warnings (`21/52` settings sections visible). Installer: `dist/offline/codex-offline-26.1218.6710.0/codex-offline-26.1218.6710.0-setup.exe` (SHA256: `79A38E0B5F6E6E02A8B7078A364FECA1DC07DE304192010FE6303877E59C45FC`).
+  4. **Residual risk**: gate report shows `71 new / 137 gone / 103 changed` vs `26.1201.5006.0` (not yet audited; `docs/baselines/gate-baseline.json` unchanged); optional `automation runtime cwd` patch was skipped; manual GUI click-through for archived pagination, Workspace Tools settings, Chrome Native Host check, and installer upgrade/uninstall was not performed.
+
 ## 2026-12-19
 
 ### 中文

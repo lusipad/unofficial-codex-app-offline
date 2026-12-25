@@ -140,15 +140,33 @@ async function readCodexVersion(binaryPath) {
   return parseCodexVersion(`${stdout}\n${stderr}`);
 }
 
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+
 async function fetchText(url, label) {
-  const response = await fetch(url, {
-    headers: { "user-agent": "codex-app-offline-model-catalog-builder" },
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!response.ok) {
-    throw new Error(`${label} download failed: HTTP ${response.status} ${url}`);
+  const maxAttempts = 4;
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: { "user-agent": "codex-app-offline-model-catalog-builder" },
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (response.ok) {
+        return response.text();
+      }
+      lastError = new Error(`${label} download failed: HTTP ${response.status} ${url}`);
+      if (!RETRYABLE_HTTP_STATUSES.has(response.status) || attempt === maxAttempts) {
+        throw lastError;
+      }
+    } catch (error) {
+      lastError = error;
+      if (attempt === maxAttempts || (error instanceof Error && /download failed: HTTP /.test(error.message) && !/HTTP (429|502|503|504) /.test(error.message))) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500 * (2 ** (attempt - 1))));
   }
-  return response.text();
+  throw lastError;
 }
 
 function parseCatalog(text, label) {

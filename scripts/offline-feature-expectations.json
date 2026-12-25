@@ -15,7 +15,6 @@
     "browser-use",
     "import",
     "notifications",
-    "voice",
     "agent",
     "personalization",
     "archived-chats",
@@ -49,6 +48,10 @@
     },
     "account": {
       "label": "账户",
+      "reason": "需要登录 ChatGPT 账号"
+    },
+    "voice": {
+      "label": "语音",
       "reason": "需要登录 ChatGPT 账号"
     },
     "data-controls": {

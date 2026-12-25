@@ -159,6 +159,33 @@ test("26.1201 package verification accepts graduated import settings only when k
 
   assert.doesNotThrow(() => runImportSettingsVerifier({ files: validFiles }));
 
+  // 26.1218: extracted `{pending, showGateways, showImport}` helper object and
+  // wider module distance between external-agent-import-status and the kill-switch atom.
+  const validFiles261218 = {
+    "webview/assets/async/302358.1ae3a74ac3.js":
+      'nS=(em=!ne,{pending:ne,showGateways:em&&td,showImport:em&&!th});' +
+      'switch(e.slug){case"import":return{visible:nS.showImport,pending:nS.pending};}',
+    "webview/assets/async/509236.0fcf2baf94.js":
+      'fKdk:(function(e,t,n){n.d(t,{},{E:["external-agent-import-status"]})}),' +
+      "x".repeat(4000) +
+      'HPOv:(function(e,t,n){let a=r.L(i.u,()=>null);n.d(t,{},{I:a,o:function(e,t){null==e.get(a)&&e.set(a,t.checkGate("2373428540"))}})})',
+  };
+  assert.doesNotThrow(() => runImportSettingsVerifier({ files: validFiles261218 }));
+
+  // Reintroducing a positive gate on the 26.1218 showImport helper must fail closed
+  assert.throws(
+    () =>
+      runImportSettingsVerifier({
+        files: {
+          ...validFiles261218,
+          "webview/assets/async/302358.1ae3a74ac3.js":
+            'nS=(em=!ne,{pending:ne,showGateways:em&&td,showImport:em&&tNew&&!th});' +
+            'switch(e.slug){case"import":return{visible:nS.showImport,pending:nS.pending};}',
+        },
+      }),
+    /Current import settings gate chunk was not found/,
+  );
+
   // Reintroducing a positive gate on Settings -> Import must fail closed
   assert.throws(
     () =>

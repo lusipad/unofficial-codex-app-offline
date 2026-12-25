@@ -1245,20 +1245,40 @@ try {
             throw "Bundled Chrome browser runtime is missing the offline ambient network default patch ($chromeBrowserRuntimePath)."
         }
     }
+    function Assert-LocalizedNativeHostRegistryParser {
+        param(
+            [Parameter(Mandatory = $true)][string]$CheckScriptPath,
+            [Parameter(Mandatory = $true)][string]$PluginLabel
+        )
+
+        $checkContent = Get-Content -Path $CheckScriptPath -Raw
+        if ($checkContent.Contains('/*codex-offline:localized-registry-default*/')) {
+            return
+        }
+
+        if ($checkContent.Contains('return parseWindowsNativeHostRegistryPath(output, registryKey);')) {
+            $diagnosticsPath = Join-Path (Split-Path $CheckScriptPath -Parent) 'chromium-browser-diagnostics.mjs'
+            if (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) {
+                $diagnosticsContent = Get-Content -Path $diagnosticsPath -Raw
+                if (
+                    $diagnosticsContent.Contains('export function parseWindowsNativeHostRegistryPath(') -and
+                    $diagnosticsContent.Contains('match(/^.+?\s+(REG_\w+)\s+(.+)$/)')
+                ) {
+                    return
+                }
+            }
+        }
+
+        throw "Bundled $PluginLabel native host check is missing the localized registry parser patch."
+    }
     $chromeNativeHostCheckPath = Join-Path $chromePluginRoot 'scripts\check-native-host-manifest.js'
     if (-not (Test-Path $chromeNativeHostCheckPath -PathType Leaf)) {
         throw 'Bundled Chrome plugin is missing scripts\check-native-host-manifest.js.'
     }
-    $chromeNativeHostCheckContent = Get-Content -Path $chromeNativeHostCheckPath -Raw
-    if (-not $chromeNativeHostCheckContent.Contains('/*codex-offline:localized-registry-default*/')) {
-        throw 'Bundled Chrome native host check is missing the localized registry parser patch.'
-    }
+    Assert-LocalizedNativeHostRegistryParser -CheckScriptPath $chromeNativeHostCheckPath -PluginLabel 'Chrome'
     $browserNativeHostCheckPath = Join-Path $browserPluginRoot 'scripts\check-native-host-manifest.js'
     if (Test-Path -LiteralPath $browserNativeHostCheckPath -PathType Leaf) {
-        $browserNativeHostCheckContent = Get-Content -Path $browserNativeHostCheckPath -Raw
-        if (-not $browserNativeHostCheckContent.Contains('/*codex-offline:localized-registry-default*/')) {
-            throw 'Bundled Browser native host check is missing the localized registry parser patch.'
-        }
+        Assert-LocalizedNativeHostRegistryParser -CheckScriptPath $browserNativeHostCheckPath -PluginLabel 'Browser'
     }
     $chromeSkillPath = Get-ChildItem -Path (Join-Path $chromePluginRoot 'skills') -Filter 'SKILL.md' -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { (Get-Content -Path $_.FullName -Raw).Contains('scripts/browser-client.mjs') } |
@@ -1676,10 +1696,23 @@ if (importSettingsGateEntries.length === 0 && effectiveImportSettingsGateEntries
     const content = readArchiveEntryText(entry);
     if (/case[`"]import[`"]:return\{visible:![A-Za-z_$][\w$]*&&![A-Za-z_$][\w$]*,pending:[A-Za-z_$][\w$]*\}/.test(content)) {
       importSettingsGraduatedVisibilitySeen = true;
+    } else {
+      const graduatedHelperMatch = content.match(
+        /([A-Za-z_$][\w$]*)=\(([A-Za-z_$][\w$]*)=!([A-Za-z_$][\w$]*),\{pending:\3,(?:[A-Za-z_$][\w$]*:[^,}]+,)*showImport:\2&&![A-Za-z_$][\w$]*\}\)/,
+      );
+      if (graduatedHelperMatch) {
+        const helperVar = graduatedHelperMatch[1];
+        if (
+          content.includes(`case"import":return{visible:${helperVar}.showImport,pending:${helperVar}.pending}`) ||
+          content.includes(`case\`import\`:return{visible:${helperVar}.showImport,pending:${helperVar}.pending}`)
+        ) {
+          importSettingsGraduatedVisibilitySeen = true;
+        }
+      }
     }
     let statusAnchor = content.indexOf('external-agent-import-status');
     while (statusAnchor >= 0) {
-      const neighborhood = content.slice(statusAnchor, statusAnchor + 600);
+      const neighborhood = content.slice(statusAnchor, statusAnchor + 8000);
       for (const match of neighborhood.matchAll(/null==[A-Za-z_$][\w$]*\.get\([A-Za-z_$][\w$]*\)&&[A-Za-z_$][\w$]*\.set\([A-Za-z_$][\w$]*,[A-Za-z_$][\w$]*\.checkGate\([`"'](\d+)[`"']\)\)/g)) {
         importSettingsKillSwitchIds.add(match[1]);
       }
