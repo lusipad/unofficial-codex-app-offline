@@ -2870,3 +2870,170 @@ test("26.1117 direct-launch smoke accepts the renderer-side readiness signal", (
     "verifier smoke window must cover slow runners on the 26.1117 readiness path",
   );
 });
+
+test("bundled runtime marketplace filter preserves Chrome-only extension-sync subsets", () => {
+  const patchSource = sourceSlice(
+    "function patchBundledRuntimeMarketplaceFilter",
+    "function countOccurrences",
+  );
+  const filterReSource = sourceSlice(
+    "  const BUNDLED_RUNTIME_MARKETPLACE_FILTER_RE =",
+    "  const mainBuildDir =",
+  );
+  const filterRe = Function(
+    `"use strict";\n${filterReSource}\nreturn BUNDLED_RUNTIME_MARKETPLACE_FILTER_RE;`,
+  )();
+  const patchBundledRuntimeMarketplaceFilter = Function(
+    "fs",
+    `"use strict";\n${patchSource}\nreturn patchBundledRuntimeMarketplaceFilter;`,
+  )(fs);
+
+  const pluginNames = ["computer-use", "documents", "spreadsheets", "presentations"];
+  const patchMarker = "/*codex-offline:bundled-runtime-plugins*/";
+  const tempRoot = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "codex-offline-runtime-filter-"),
+  );
+  const filePath = path.join(tempRoot, "early-bootstrap.js");
+  const fixture =
+    "function em(e){let t=new Set(e.marketplacePluginNames);" +
+    "return{...e.marketplace,plugins:e.marketplace.plugins.filter(e=>t.has(e.name))}}";
+  fs.writeFileSync(filePath, fixture, "utf8");
+
+  try {
+    const result = patchBundledRuntimeMarketplaceFilter([filePath], {
+      filterRe,
+      patchMarker,
+      pluginNames,
+      pluginNamesJson: JSON.stringify(pluginNames),
+    });
+    assert.deepEqual(result.patchedFiles, [filePath]);
+    const patchedCode = fs.readFileSync(filePath, "utf8");
+    const em = Function(`"use strict";\n${patchedCode}\nreturn em;`)();
+    const marketplace = {
+      name: "openai-bundled",
+      plugins: [
+        { name: "codex-app-tools" },
+        { name: "browser" },
+        { name: "chrome" },
+        { name: "chrome-internal" },
+        { name: "computer-use" },
+        { name: "documents" },
+        { name: "spreadsheets" },
+        { name: "presentations" },
+        { name: "plan" },
+      ],
+    };
+
+    // Chrome extension sync checks pass only chrome / chrome-* plugin names and
+    // read scripts/extension-ids.json from every returned plugin. Adding
+    // computer-use here causes ENOENT on computer-use/scripts/extension-ids.json.
+    const chromeOnly = em({
+      marketplacePluginNames: ["chrome"],
+      marketplace,
+    });
+    assert.deepEqual(
+      chromeOnly.plugins.map((p) => p.name),
+      ["chrome"],
+    );
+
+    const chromeVariantsOnly = em({
+      marketplacePluginNames: ["chrome-internal", "chrome"],
+      marketplace,
+    });
+    assert.deepEqual(
+      chromeVariantsOnly.plugins.map((p) => p.name),
+      ["chrome", "chrome-internal"],
+    );
+
+    // Full marketplace materialization keeps all offline runtime plugins.
+    const fullMarketplace = em({
+      marketplacePluginNames: ["codex-app-tools", "browser", "chrome"],
+      marketplace,
+    });
+    assert.deepEqual(
+      fullMarketplace.plugins.map((p) => p.name),
+      [
+        "codex-app-tools",
+        "browser",
+        "chrome",
+        "computer-use",
+        "documents",
+        "spreadsheets",
+        "presentations",
+      ],
+    );
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("repair-chrome-host.ps1 registers and validates all configured extension origins", () => {
+  const { execFileSync } = require("node:child_process");
+  const repairScriptPath = path.join(repoRoot, "scripts", "repair-chrome-host.ps1");
+  const psProbe = `
+    $ErrorActionPreference = 'Stop'
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile('${repairScriptPath.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) { throw "Parse errors: $($errors -join '; ')" }
+    foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+      Invoke-Expression $fn.Extent.Text
+    }
+    $config = [pscustomobject]@{
+      extensionHostName = 'com.openai.codexextension'
+      extensionIds = @('hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh')
+      browserExtensions = @(
+        [pscustomobject]@{ browserFamily = 'chrome'; extensionIds = @('hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh') }
+      )
+    }
+    $ids = @(Get-ChromeExtensionIds -ExtensionConfig $config)
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("repair-chrome-host-test-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    try {
+      $manifestPath = Join-Path $tmp 'com.openai.codexextension.json'
+      $hostPath = 'C:\\Codex\\extension-host.exe'
+      function Read-RegistryDefaultValue { return $manifestPath }
+
+      # Incomplete manifest with only the first origin must fail validation.
+      (@{
+        name = 'com.openai.codexextension'
+        description = 'Codex chrome native messaging host'
+        type = 'stdio'
+        path = $hostPath
+        allowed_origins = @('chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/')
+      } | ConvertTo-Json -Depth 4) | Set-Content -Path $manifestPath -Encoding UTF8
+      $incomplete = Test-NativeHostRegistration -ManifestPath $manifestPath -ExtensionHostPath $hostPath -ExtensionIds $ids -ExtensionHostName 'com.openai.codexextension'
+
+      # Complete manifest with every configured origin must pass validation.
+      (@{
+        name = 'com.openai.codexextension'
+        description = 'Codex chrome native messaging host'
+        type = 'stdio'
+        path = $hostPath
+        allowed_origins = @($ids | ForEach-Object { "chrome-extension://$_/" })
+      } | ConvertTo-Json -Depth 4) | Set-Content -Path $manifestPath -Encoding UTF8
+      $complete = Test-NativeHostRegistration -ManifestPath $manifestPath -ExtensionHostPath $hostPath -ExtensionIds $ids -ExtensionHostName 'com.openai.codexextension'
+
+      [pscustomobject]@{
+        ids = $ids
+        incompleteCorrect = $incomplete.Correct
+        incompleteProblem = $incomplete.Problem
+        completeCorrect = $complete.Correct
+      } | ConvertTo-Json -Compress
+    } finally {
+      Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  `;
+  const raw = execFileSync("powershell.exe", ["-NoProfile", "-Command", psProbe], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const parsed = JSON.parse(raw.trim());
+  assert.deepEqual(parsed.ids, [
+    "hehggadaopoacecdllhhajmbjkdcmajg",
+    "odlomjlbamekndcpllcnffbgeohgkmjh",
+  ]);
+  assert.equal(parsed.incompleteCorrect, false);
+  assert.match(parsed.incompleteProblem, /odlomjlbamekndcpllcnffbgeohgkmjh/);
+  assert.equal(parsed.completeCorrect, true);
+});

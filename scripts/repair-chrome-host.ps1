@@ -123,11 +123,67 @@ function Sync-PatchedChromePluginCache {
     }
 }
 
+function Get-ChromeExtensionIds {
+    param([Parameter(Mandatory = $true)]$ExtensionConfig)
+
+    $ids = New-Object 'System.Collections.Generic.List[string]'
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    $addId = {
+        param($Candidate)
+        $text = [string]$Candidate
+        if ([string]::IsNullOrWhiteSpace($text)) { return }
+        $trimmed = $text.Trim()
+        if ($seen.Add($trimmed)) {
+            $ids.Add($trimmed)
+        }
+    }
+
+    $extensionIdProperty = $ExtensionConfig.PSObject.Properties['extensionId']
+    if ($null -ne $extensionIdProperty) {
+        & $addId $extensionIdProperty.Value
+    }
+
+    $extensionIdsProperty = $ExtensionConfig.PSObject.Properties['extensionIds']
+    if ($null -ne $extensionIdsProperty -and $null -ne $extensionIdsProperty.Value) {
+        foreach ($candidate in @($extensionIdsProperty.Value)) {
+            & $addId $candidate
+        }
+    }
+
+    $browserExtensionsProperty = $ExtensionConfig.PSObject.Properties['browserExtensions']
+    if ($null -ne $browserExtensionsProperty -and $null -ne $browserExtensionsProperty.Value) {
+        foreach ($entry in @($browserExtensionsProperty.Value)) {
+            if ($null -eq $entry) { continue }
+            $entryIdsProperty = $entry.PSObject.Properties['extensionIds']
+            if ($null -ne $entryIdsProperty -and $null -ne $entryIdsProperty.Value) {
+                foreach ($candidate in @($entryIdsProperty.Value)) {
+                    & $addId $candidate
+                }
+            }
+        }
+    }
+
+    return @($ids)
+}
+
+function Get-ActiveBrowserUseChromePipes {
+    try {
+        return @(
+            [System.IO.Directory]::GetFiles('\\.\pipe\') |
+                Where-Object { $_ -like '\\.\pipe\codex-browser-use\*' }
+        )
+    }
+    catch {
+        return @()
+    }
+}
+
 function Test-NativeHostRegistration {
     param(
         [Parameter(Mandatory = $true)][string]$ManifestPath,
         [Parameter(Mandatory = $true)][string]$ExtensionHostPath,
-        [Parameter(Mandatory = $true)][string]$ExtensionId,
+        [Parameter(Mandatory = $true)][string[]]$ExtensionIds,
         [Parameter(Mandatory = $true)][string]$ExtensionHostName
     )
 
@@ -154,7 +210,7 @@ function Test-NativeHostRegistration {
     }
 
     $manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
-    $expectedOrigin = "chrome-extension://$ExtensionId/"
+    $expectedOrigins = @($ExtensionIds | ForEach-Object { "chrome-extension://$_/" })
     $allowedOrigins = @($manifest.allowed_origins | ForEach-Object { [string]$_ })
 
     if ([string]$manifest.name -ne $ExtensionHostName) {
@@ -171,10 +227,11 @@ function Test-NativeHostRegistration {
         }
     }
 
-    if ($allowedOrigins -notcontains $expectedOrigin) {
+    $missingOrigins = @($expectedOrigins | Where-Object { $allowedOrigins -notcontains $_ })
+    if ($missingOrigins.Count -gt 0) {
         return [pscustomobject]@{
             Correct = $false
-            Problem = "Chrome native host manifest does not allow $expectedOrigin."
+            Problem = "Chrome native host manifest is missing allowed origin(s): $($missingOrigins -join ', ')."
         }
     }
 
@@ -198,27 +255,9 @@ if ($null -eq $extensionConfigPath) {
 }
 
 $extensionConfig = Get-Content -LiteralPath $extensionConfigPath -Raw | ConvertFrom-Json
-$extensionIdProperty = $extensionConfig.PSObject.Properties['extensionId']
-$extensionId = if ($null -eq $extensionIdProperty) { '' } else { [string]$extensionIdProperty.Value }
-if ([string]::IsNullOrWhiteSpace($extensionId)) {
-    $extensionIdsProperty = $extensionConfig.PSObject.Properties['extensionIds']
-    $extensionIdCandidates = if ($null -ne $extensionIdsProperty) {
-        @($extensionIdsProperty.Value)
-    }
-    else {
-        @()
-    }
-    $extensionIds = @(
-        $extensionIdCandidates |
-            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
-            Select-Object -First 1
-    )
-    if ($extensionIds.Count -gt 0) {
-        $extensionId = [string]$extensionIds[0]
-    }
-}
+$extensionIds = @(Get-ChromeExtensionIds -ExtensionConfig $extensionConfig)
 $extensionHostName = [string]$extensionConfig.extensionHostName
-if ([string]::IsNullOrWhiteSpace($extensionId) -or [string]::IsNullOrWhiteSpace($extensionHostName)) {
+if ($extensionIds.Count -eq 0 -or [string]::IsNullOrWhiteSpace($extensionHostName)) {
     throw "Chrome extension config is missing extensionId, extensionIds, or extensionHostName: $extensionConfigPath"
 }
 
@@ -234,12 +273,20 @@ $manifestPath = Get-ManifestPath
 $registration = Test-NativeHostRegistration `
     -ManifestPath $manifestPath `
     -ExtensionHostPath $extensionHostPath `
-    -ExtensionId $extensionId `
+    -ExtensionIds $extensionIds `
     -ExtensionHostName $extensionHostName
 
 if ($Check) {
     if ($registration.Correct) {
         Write-Host "Chrome native host is registered: $manifestPath" -ForegroundColor Green
+        Write-Host ("Allowed extension IDs: {0}" -f ($extensionIds -join ', ')) -ForegroundColor DarkGray
+        $activePipes = @(Get-ActiveBrowserUseChromePipes)
+        if ($activePipes.Count -gt 0) {
+            Write-Host ("Active Chrome extension pipe(s): {0}" -f $activePipes.Count) -ForegroundColor Green
+        }
+        else {
+            Write-Host 'No active Chrome extension pipe detected yet (ensure the bundled ChatGPT extension is enabled in Chrome and restart Chrome).' -ForegroundColor Yellow
+        }
         exit 0
     }
 
@@ -252,7 +299,7 @@ $manifest = [ordered]@{
     description = 'Codex chrome native messaging host'
     type = 'stdio'
     path = $extensionHostPath
-    allowed_origins = @("chrome-extension://$extensionId/")
+    allowed_origins = @($extensionIds | ForEach-Object { "chrome-extension://$_/" })
 }
 
 New-Item -ItemType Directory -Force -Path (Split-Path $manifestPath -Parent) | Out-Null
@@ -269,7 +316,7 @@ finally {
 $registration = Test-NativeHostRegistration `
     -ManifestPath $manifestPath `
     -ExtensionHostPath $extensionHostPath `
-    -ExtensionId $extensionId `
+    -ExtensionIds $extensionIds `
     -ExtensionHostName $extensionHostName
 
 if (-not $registration.Correct) {
@@ -279,4 +326,5 @@ if (-not $registration.Correct) {
 Sync-PatchedChromePluginCache -ChromePluginRoot $chromePluginRoot
 
 Write-Host "Chrome native host repaired: $manifestPath" -ForegroundColor Green
-Write-Host 'Restart Chrome, then try @chrome again in Codex.' -ForegroundColor Cyan
+Write-Host ("Allowed extension IDs: {0}" -f ($extensionIds -join ', ')) -ForegroundColor DarkGray
+Write-Host 'Restart Chrome completely (including tray background processes), then try @chrome again in Codex.' -ForegroundColor Cyan

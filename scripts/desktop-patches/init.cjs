@@ -116,6 +116,14 @@
 
   // Marker so other code can detect we're active
   try { process.env.CODEX_OFFLINE_PATCH_ACTIVE = '1'; } catch (_e) {}
+  // Default ambient browser network requests off in offline desktop builds so
+  // both Rust node_repl/cua_repl (cloud /aura/requirements, OTLP metrics) and
+  // JS browser-service stay offline-safe unless the user explicitly opts in.
+  try {
+    if (process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK == null) {
+      process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = '1';
+    }
+  } catch (_e) {}
 
   // ═══════════════════════════════════════════════════════════════════════
   // Layer 0: Wrap webContents.send to intercept main→renderer data flow

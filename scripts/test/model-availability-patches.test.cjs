@@ -743,3 +743,22 @@ test("models-api.json is generated as a single release artifact with Astra, GPT-
   assert.match(docSource, /deepseek-v4-flash/);
   assert.match(docSource, /退出条件/);
 });
+
+test("desktop init.cjs defaults BROWSER_USE_DISABLE_AMBIENT_NETWORK=1 without overriding explicit values", () => {
+  const prev = process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK;
+  try {
+    delete process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK;
+    loadInitWithMockElectron({});
+    assert.equal(process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK, "1");
+
+    process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = "0";
+    loadInitWithMockElectron({});
+    assert.equal(process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK, "0");
+  } finally {
+    if (prev === undefined) {
+      delete process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK;
+    } else {
+      process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = prev;
+    }
+  }
+});

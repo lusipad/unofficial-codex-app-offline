@@ -583,7 +583,9 @@ function patchBundledRuntimeMarketplaceFilter(filePaths, options) {
   let seen = false;
   let alreadyCorrect = false;
   const patchedPluginListRe =
-    /for\(let (_codexOfflinePluginName) of (\[[^\]]*\])\)([A-Za-z_$][\w$]*)\.add\(\1\);/;
+    /(?:if\(([A-Za-z_$][\w$]*)\.size===0\|\|!Array\.from\(\1\)\.every\([A-Za-z_$][\w$]*=>[A-Za-z_$][\w$]*==="chrome"\|\|[A-Za-z_$][\w$]*\.startsWith\("chrome-"\)\)\))?for\(let (_codexOfflinePluginName) of (\[[^\]]*\])\)([A-Za-z_$][\w$]*)\.add\(\2\);/;
+  const chromeOnlySubsetGuard = (setName) =>
+    `if(${setName}.size===0||!Array.from(${setName}).every(_codexOfflineRequested=>_codexOfflineRequested==="chrome"||_codexOfflineRequested.startsWith("chrome-")))`;
 
   for (const filePath of filePaths) {
     let content = fs.readFileSync(filePath, 'utf8');
@@ -593,16 +595,21 @@ function patchBundledRuntimeMarketplaceFilter(filePaths, options) {
       seen = true;
       const pluginListMatch = content.match(patchedPluginListRe);
       const patchedPluginNames = pluginListMatch
-        ? JSON.parse(pluginListMatch[2])
+        ? JSON.parse(pluginListMatch[3])
         : [];
-      if (options.pluginNames.every(pluginName => patchedPluginNames.includes(pluginName))) {
+      const hasChromeSubsetGuard = Boolean(pluginListMatch?.[1]);
+      if (
+        hasChromeSubsetGuard &&
+        options.pluginNames.every(pluginName => patchedPluginNames.includes(pluginName))
+      ) {
         alreadyCorrect = true;
         continue;
       }
 
       content = content.replace(
         patchedPluginListRe,
-        `for(let $1 of ${options.pluginNamesJson})$3.add($1);`,
+        (_match, _guardSetName, loopVar, _existingList, setName) =>
+          `${chromeOnlySubsetGuard(setName)}for(let ${loopVar} of ${options.pluginNamesJson})${setName}.add(${loopVar});`,
       );
       if (content !== originalContent) {
         fs.writeFileSync(filePath, content, 'utf8');
@@ -623,6 +630,7 @@ function patchBundledRuntimeMarketplaceFilter(filePaths, options) {
     ) => (
       `function ${functionName}(${argName}){` +
       `let ${setName}=new Set(${argName}.${pluginNamesProperty});` +
+      `${chromeOnlySubsetGuard(setName)}` +
       `for(let _codexOfflinePluginName of ${options.pluginNamesJson})` +
       `${setName}.add(_codexOfflinePluginName);` +
       `return{...${argName}.marketplace,plugins:${argName}.marketplace.plugins.filter(` +

@@ -1065,7 +1065,7 @@ try {
 
     $repairChromeHostPath = Join-Path $portableRoot '_internal\repair-chrome-host.ps1'
     $repairChromeHostContent = Get-Content -Path $repairChromeHostPath -Raw
-    foreach ($needle in @('NativeMessagingHosts', 'com.openai.codexextension', 'extension-id.json', 'extension-host.exe')) {
+    foreach ($needle in @('NativeMessagingHosts', 'com.openai.codexextension', 'extension-id.json', 'extension-host.exe', 'Get-ChromeExtensionIds')) {
         if (-not $repairChromeHostContent.Contains($needle)) {
             throw "Chrome native host repair script is missing expected marker: $needle"
         }
@@ -1959,7 +1959,9 @@ for (const entry of javaScriptEntries) {
     }
   }
   bundledBrowserPluginsPatched ||= content.includes(BUNDLED_BROWSER_PLUGINS_PATCH_MARKER);
-  bundledRuntimePluginsPatched ||= content.includes(BUNDLED_RUNTIME_PLUGINS_PATCH_MARKER);
+  bundledRuntimePluginsPatched ||=
+    content.includes(BUNDLED_RUNTIME_PLUGINS_PATCH_MARKER) &&
+    content.includes('.startsWith("chrome-")');
   worktreeHeadRefPatched ||=
     content.includes(WORKTREE_HEAD_REF_PATCH_MARKER) &&
     /if\([A-Za-z_$][\w$]*===`HEAD`\)return\{ref:`HEAD`\}\/\*codex-offline:worktree-head-ref\*\//.test(content);

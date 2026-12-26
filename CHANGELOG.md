@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-26
+
+### 中文
+
+- 修复 Chrome 浏览器扩展控制相关离线兼容与桥接问题（Issue #154）：
+  1. **根因**：
+     - `scripts/repair-chrome-host.ps1` 读取 `chrome/scripts/extension-ids.json` 时仅取首个 `extensionIds[0]` 写入 `allowed_origins`，遗漏其余受支持扩展 ID（如 `odlomjlbamekndcpllcnffbgeohgkmjh`），导致上游 `chrome/scripts/check-native-host-manifest.js` 校验失败（`missingExpectedOrigins`）并阻止其他扩展 ID 通道连接。
+     - `scripts/patch-app-asar.mjs` 的 `patchBundledRuntimeMarketplaceFilter`（`/*codex-offline:bundled-runtime-plugins*/`）向所有 marketplace 过滤调用无条件追加 `computer-use` / `documents` / `spreadsheets` / `presentations`；当上游 Chrome 扩展状态同步检测器仅传入 `["chrome"]` 时，会误把 `computer-use` 混入，导致读取 `plugins/computer-use/scripts/extension-ids.json` 触发 `ENOENT`（`bundled_plugins_chrome_extension_sync_state_read_failed`），使扩展安装/重连状态监听失效。
+     - 桌面运行时仅在 JS 侧 `browser-service*.mjs` 修补了离线默认行为，未在主进程环境默认设置 `BROWSER_USE_DISABLE_AMBIENT_NETWORK=1`，导致 Rust 侧 `node_repl` / `cua_repl` 子进程缺失该环境变量。
+  2. **改动落点**：
+     - `scripts/repair-chrome-host.ps1`：新增 `Get-ChromeExtensionIds` 收集去重后的全部配置扩展 ID（兼容 `extensionId`、`extensionIds` 与 `browserExtensions[].extensionIds`），将全部 `chrome-extension://<id>/` 写入 `allowed_origins` 并在 `-Check` 中完整校验，同时输出已注册扩展 ID 与当前活跃 `\\.\pipe\codex-browser-use\*` 管道诊断。
+     - `scripts/patch-app-asar.mjs`：`patchBundledRuntimeMarketplaceFilter` 仅在非纯 Chrome 扩展同步子集（非全员 `chrome` / `chrome-*`）时追加离线 runtime 插件，避免污染扩展状态同步检查。
+     - `scripts/desktop-patches/init.cjs`：未显式配置时默认设置 `process.env.BROWSER_USE_DISABLE_AMBIENT_NETWORK = '1'`，由上游环境透传自动进入 `node_repl` 与 `cua_repl`（允许用户显式设为 `0` 覆盖）。
+     - `scripts/verify-offline-package.ps1`、`scripts/test/current-bundle-compatibility.test.cjs`、`scripts/test/model-availability-patches.test.cjs`：补充对应包校验与单元测试。
+  3. **验证结果**：
+     - `node --test .\scripts\test\*.test.cjs .\web-gateway\gateway\test\*.test.cjs`：322 项全部通过；
+     - `npm --prefix .\web-gateway run build:gateway`：构建通过；
+     - `pwsh -NoProfile -File .\scripts\build-offline-package.ps1 -RequireInstaller` + `pwsh -NoProfile -File .\scripts\verify-offline-package.ps1 -BuildMetadataPath .\dist\offline\codex-offline-26.1218.6710.0\build-metadata.json -RequireInstallerAsset`：全量通过（`21/52` 设置分区可见）；
+     - 安装包路径：`dist/offline/codex-offline-26.1218.6710.0/codex-offline-26.1218.6710.0-setup.exe`（SHA256：`C5C98A1BB09CECD2B10BE6C1CFA2EF5EA9DFAC9FCD04703AB830741BCFDFB421`）。
+  4. **未覆盖风险**：未在真实带扩展的本机 Chrome GUI 上执行交互式 `@Chrome` 会话点击路径验证；离线/API-Key 模式下若用户切换为 Work 摘要模式（`conversationDetailMode=STEPS_PROSE`），上游 `readLocalWorkBrowserAccess` 仍会拒绝本地浏览器访问（需保持默认模式）。
+
+### English
+
+- Fixed Chrome browser extension native-host registration, extension-sync filtering, and offline ambient-network propagation (Issue #154):
+  1. **Root cause**:
+     - `scripts/repair-chrome-host.ps1` only wrote `extensionIds[0]` to `allowed_origins`, omitting additional configured extension IDs (such as `odlomjlbamekndcpllcnffbgeohgkmjh`) and causing upstream `check-native-host-manifest.js` to fail with `missingExpectedOrigins`.
+     - `patchBundledRuntimeMarketplaceFilter` (`/*codex-offline:bundled-runtime-plugins*/`) appended `computer-use` and Office plugins even when upstream's Chrome extension sync watcher filtered for Chrome-only subsets (`["chrome"]`), triggering `ENOENT` on `plugins/computer-use/scripts/extension-ids.json` (`bundled_plugins_chrome_extension_sync_state_read_failed`).
+     - `BROWSER_USE_DISABLE_AMBIENT_NETWORK=1` was only patched in JS `browser-service*.mjs`, not defaulted in the main-process env forwarded to Rust `node_repl` / `cua_repl`.
+  2. **Changes**: updated `scripts/repair-chrome-host.ps1`, `scripts/patch-app-asar.mjs`, `scripts/desktop-patches/init.cjs`, `scripts/verify-offline-package.ps1`, and added regression tests in `scripts/test/current-bundle-compatibility.test.cjs` and `scripts/test/model-availability-patches.test.cjs`.
+  3. **Verification**: all 322 unit tests pass, Web Gateway builds cleanly, and `build-offline-package.ps1 -RequireInstaller` + `verify-offline-package.ps1 -RequireInstallerAsset` pass on `26.1218.6710.0` (`21/52` visible). Installer: `dist/offline/codex-offline-26.1218.6710.0/codex-offline-26.1218.6710.0-setup.exe` (SHA256: `C5C98A1BB09CECD2B10BE6C1CFA2EF5EA9DFAC9FCD04703AB830741BCFDFB421`).
+  4. **Residual risk**: interactive GUI `@Chrome` session against a live Chrome profile was not executed; upstream `readLocalWorkBrowserAccess` still denies local browser access in API-key mode when `conversationDetailMode` is switched to `STEPS_PROSE`.
+
 ## 2026-12-25
 
 ### 中文
